@@ -75,6 +75,7 @@ struct age_xox_manifest {
 | 0 | `AGE_CAP_PUBLISH_SERVICE` | 允许 `service_publish` |
 | 1 | `AGE_CAP_PATCH_MODULE` | 允许提交 patch |
 | 4 | `AGE_CAP_DYNAMIC_MEMORY` | 允许 `memory_alloc/free` |
+| 5 | `AGE_CAP_MMIO` | 允许通过 `AGE_MMIO_INTERFACE` 映射与读写受控设备 MMIO |
 | 其余 | `AGE_CAP_LINUX_*` | 预留给 Linux 侧能力 |
 
 ---
@@ -229,6 +230,16 @@ Linux 内核函数入口/函数指针 hook（跨 CPU rendezvous、文本写保�
 ### 3.11 内存监视
 
 `memory_watch(ctx, request, out)` 目前是**轮询式内容监视**：记录 `(task, va, size)` 并计算哈希，后续可比较是否变化。它不是访问断点，不产生 trap。
+
+### 3.12 受控设备 MMIO（`AGE_MMIO_INTERFACE`）
+
+需要 `AGE_CAP_MMIO`，通过 `runtime->query_interface(ctx, &AGE_MMIO_INTERFACE_UUID, AGE_MMIO_INTERFACE_VERSION, &iface)` 获取 `const struct age_mmio_ops_v1 *`（不改变 296 字节 `struct age_xox_runtime` 冻结布局）：
+
+| 成员 | 说明 |
+|---|---|
+| `mmio_map(ctx, physical, size)` | 映射平台白名单（`AGE_MMIO_ALLOW_BASE` / `AGE_MMIO_ALLOW_SIZE`）内的设备 MMIO 区域（拒绝重叠 GIC/内核/RAM 窗口，卸载期禁止新增映射） |
+| `mmio_read32(ctx, physical, value_out)` | 对已映射区域执行 4 字节对齐 32 位读（卸载清理期可继续访问已映射区域） |
+| `mmio_write32(ctx, physical, value)` | 对已映射区域执行 4 字节对齐 32 位写（卸载清理期可继续访问已映射区域） |
 
 ---
 

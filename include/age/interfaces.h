@@ -9,6 +9,7 @@
 
 #define AGE_MEMORY_INTERFACE_VERSION (1U << 16)
 #define AGE_SCHEDULER_INTERFACE_VERSION (1U << 16)
+#define AGE_MMIO_INTERFACE_VERSION (1U << 16)
 
 #define AGE_MEMORY_INTERFACE_UUID_INIT                                  \
     {{0xe1U, 0xd4U, 0xa6U, 0xb0U, 0x5cU, 0x1aU, 0x4cU, 0x02U,          \
@@ -17,6 +18,10 @@
 #define AGE_SCHEDULER_INTERFACE_UUID_INIT                               \
     {{0x4fU, 0xf8U, 0x2cU, 0xc1U, 0x7eU, 0x3bU, 0x47U, 0x6eU,          \
       0xb1U, 0xa9U, 0xf2U, 0x28U, 0x67U, 0x85U, 0x31U, 0x42U}}
+
+#define AGE_MMIO_INTERFACE_UUID_INIT                                    \
+    {{0x9bU, 0x3eU, 0x71U, 0x42U, 0x8aU, 0x5cU, 0x4dU, 0x09U,          \
+      0xa1U, 0x62U, 0x53U, 0x44U, 0x45U, 0x00U, 0x00U, 0x01U}}
 
 struct age_memory_ops_v1 {
     uint32_t abi_version;
@@ -101,9 +106,22 @@ struct age_scheduler_ops_v1 {
         age_status_t *call_status_out);
 };
 
+struct age_mmio_ops_v1 {
+    uint32_t abi_version;
+    uint32_t struct_size;
+    age_status_t (*mmio_map)(void *context, uint64_t physical,
+                             size_t size);
+    age_status_t (*mmio_read32)(void *context, uint64_t physical,
+                                uint32_t *value_out);
+    age_status_t (*mmio_write32)(void *context, uint64_t physical,
+                                 uint32_t value);
+};
+
 _Static_assert(sizeof(struct age_memory_ops_v1) == 152U,
                "Arrogance memory interface ABI changed");
 _Static_assert(sizeof(struct age_scheduler_ops_v1) == 32U,
                "Arrogance scheduler interface ABI changed");
+_Static_assert(sizeof(struct age_mmio_ops_v1) == 32U,
+               "Arrogance MMIO interface ABI changed");
 
 #endif

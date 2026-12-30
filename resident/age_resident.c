@@ -1874,7 +1874,8 @@ static age_status_t age_resident_initialize(struct age_resident *resident,
                         AGE_HOST_CAP_PHYSICAL_MEMORY |
                         AGE_HOST_CAP_PAGE_TABLE_WALK |
                         AGE_HOST_CAP_KERNEL_PROFILE |
-                        AGE_HOST_CAP_AGE_API;
+                        AGE_HOST_CAP_AGE_API |
+                        AGE_HOST_CAP_DEVICE_MMIO;
     host.context = resident;
     host.alloc = age_resident_alloc;
     host.free = age_resident_free;
@@ -1909,6 +1910,9 @@ static age_status_t age_resident_initialize(struct age_resident *resident,
     host.api_event_poll = age_resident_api_event_poll;
     host.api_handle_close = age_resident_api_handle_close;
     host.api_release_owner = age_resident_api_release_owner;
+    host.mmio_map = age_resident_mmio_map;
+    host.mmio_read32 = age_resident_mmio_read32;
+    host.mmio_write32 = age_resident_mmio_write32;
     age_core_default_config(&core_config);
     core_config.max_execution_slots = 1;
     status = age_core_create(&host, &core_config, &resident->core);

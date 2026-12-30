@@ -1095,6 +1095,69 @@ static age_status_t age_xox_runtime_process_handle_close(
                                       handle);
 }
 
+static age_status_t age_xox_runtime_mmio_map(
+    void *context,
+    uint64_t physical,
+    size_t size)
+{
+    struct age_xox_loader_slot *slot = context;
+
+    if (!slot || !slot->loader || !slot->loader->core)
+        return AGE_EINVAL;
+    if (!(slot->capabilities & AGE_CAP_MMIO))
+        return AGE_EPERM;
+    if (!age_xox_slot_accepts_new_resources(slot))
+        return AGE_ESTATE;
+    if (!size || physical > UINT64_MAX - size)
+        return AGE_EINVAL;
+    if (!slot->loader->core->host.mmio_map)
+        return AGE_ENOTSUP;
+    return slot->loader->core->host.mmio_map(
+        slot->loader->core->host.context, physical, size);
+}
+
+static age_status_t age_xox_runtime_mmio_read32(
+    void *context,
+    uint64_t physical,
+    uint32_t *value_out)
+{
+    struct age_xox_loader_slot *slot = context;
+
+    if (!slot || !slot->loader || !slot->loader->core || !value_out)
+        return AGE_EINVAL;
+    if (!(slot->capabilities & AGE_CAP_MMIO))
+        return AGE_EPERM;
+    if (!slot->in_use || slot->state == AGE_XOX_SLOT_EMPTY)
+        return AGE_ESTATE;
+    if (physical & 3ULL)
+        return AGE_EINVAL;
+    if (!slot->loader->core->host.mmio_read32)
+        return AGE_ENOTSUP;
+    return slot->loader->core->host.mmio_read32(
+        slot->loader->core->host.context, physical, value_out);
+}
+
+static age_status_t age_xox_runtime_mmio_write32(
+    void *context,
+    uint64_t physical,
+    uint32_t value)
+{
+    struct age_xox_loader_slot *slot = context;
+
+    if (!slot || !slot->loader || !slot->loader->core)
+        return AGE_EINVAL;
+    if (!(slot->capabilities & AGE_CAP_MMIO))
+        return AGE_EPERM;
+    if (!slot->in_use || slot->state == AGE_XOX_SLOT_EMPTY)
+        return AGE_ESTATE;
+    if (physical & 3ULL)
+        return AGE_EINVAL;
+    if (!slot->loader->core->host.mmio_write32)
+        return AGE_ENOTSUP;
+    return slot->loader->core->host.mmio_write32(
+        slot->loader->core->host.context, physical, value);
+}
+
 static const struct age_memory_ops_v1 age_xox_memory_ops_v1 = {
     .abi_version = AGE_MEMORY_INTERFACE_VERSION,
     .struct_size = sizeof(struct age_memory_ops_v1),
@@ -1141,6 +1204,14 @@ static const struct age_process_ops_v1 age_xox_process_ops_v1 = {
     .handle_close = age_xox_runtime_process_handle_close,
 };
 
+static const struct age_mmio_ops_v1 age_xox_mmio_ops_v1 = {
+    .abi_version = AGE_MMIO_INTERFACE_VERSION,
+    .struct_size = sizeof(struct age_mmio_ops_v1),
+    .mmio_map = age_xox_runtime_mmio_map,
+    .mmio_read32 = age_xox_runtime_mmio_read32,
+    .mmio_write32 = age_xox_runtime_mmio_write32,
+};
+
 static age_status_t age_xox_runtime_query_interface(
     void *context,
     const struct age_uuid *interface_uuid,
@@ -1152,6 +1223,7 @@ static age_status_t age_xox_runtime_query_interface(
         AGE_SCHEDULER_INTERFACE_UUID_INIT;
     const struct age_uuid process_uuid =
         AGE_PROCESS_INTERFACE_UUID_INIT;
+    const struct age_uuid mmio_uuid = AGE_MMIO_INTERFACE_UUID_INIT;
     struct age_xox_loader_slot *slot = context;
     uint32_t current_version;
     const void *interface;
@@ -1169,6 +1241,9 @@ static age_status_t age_xox_runtime_query_interface(
     } else if (age_uuid_equal(interface_uuid, &process_uuid)) {
         current_version = AGE_PROCESS_INTERFACE_VERSION;
         interface = &age_xox_process_ops_v1;
+    } else if (age_uuid_equal(interface_uuid, &mmio_uuid)) {
+        current_version = AGE_MMIO_INTERFACE_VERSION;
+        interface = &age_xox_mmio_ops_v1;
     } else {
         return AGE_ENOENT;
     }

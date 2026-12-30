@@ -1,0 +1,8 @@
+{
+  "name": "sde.render",
+  "uuid": "a6e4c100-5344-4500-0000-000000000001",
+  "build_hash": "auto",
+  "capabilities": 49,
+  "watchdog_timeout_ns": 2000000000,
+  "flags": 0
+}
