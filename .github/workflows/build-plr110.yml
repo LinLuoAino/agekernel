@@ -2,6 +2,15 @@ name: build-plr110
 
 on:
   workflow_dispatch:
+    inputs:
+      kernel_url:
+        description: "内核镜像 URL（默认取 fork Release v1.0-plr110 里的 kernel）"
+        required: false
+        default: "https://github.com/xiaozhangbuchi114/agekernel/releases/download/v1.0-plr110/kernel"
+      boot_template_url:
+        description: "stock boot.img 模板 URL（默认取 fork Release v1.0-plr110 里的 boot_a_stock.img）"
+        required: false
+        default: "https://github.com/xiaozhangbuchi114/agekernel/releases/download/v1.0-plr110/boot_a_stock.img"
 
 permissions:
   contents: read
@@ -18,9 +27,12 @@ jobs:
           sudo apt-get install -y -qq gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu make clang lld llvm
           rustup target add aarch64-unknown-none
 
-      - name: Check kernel image
+      - name: Fetch kernel and boot template
         run: |
-          test -f kernel || { echo "missing ./kernel (see docs/porting.md)"; exit 1; }
+          if [ ! -f kernel ]; then curl -fL --retry 3 -o kernel "${{ inputs.kernel_url }}"; fi
+          mkdir -p dist/plr110
+          if [ ! -f dist/plr110/boot_a_stock.img ]; then curl -fL --retry 3 -o dist/plr110/boot_a_stock.img "${{ inputs.boot_template_url }}"; fi
+          ls -l kernel dist/plr110/boot_a_stock.img
 
       - name: Build AGE firmware (plr110, failover)
         run: |
@@ -28,7 +40,6 @@ jobs:
           make PLATFORM=plr110 AGE_FAILOVER=1 verify
 
       - name: Repack boot image
-        if: hashFiles('dist/plr110/boot_a_stock.img') != ''
         run: |
           make PLATFORM=plr110 AGE_FAILOVER=1 unsigned-boot \
             BOOT_TEMPLATE=dist/plr110/boot_a_stock.img \
@@ -43,11 +54,11 @@ jobs:
       - name: Package
         run: |
           mkdir -p out
-          cp arrogance_firmware.bin out/
+          cp dist/plr110/boot_age_failover.img out/
+          cp arrogance_firmware.bin out/arrogance_firmware_plr110.bin
           cp examples/xox/minimal/module.xox out/minimal.xox
           cp age_bridge out/
-          if [ -f dist/plr110/boot_age_failover.img ]; then cp dist/plr110/boot_age_failover.img out/; fi
-          (cd out && sha256sum * > SHA256SUMS.txt)
+          (cd out && sha256sum * > SHA256SUMS.txt && ls -l)
 
       - uses: actions/upload-artifact@v4
         with:
