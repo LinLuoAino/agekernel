@@ -14,6 +14,7 @@ class ArroganceKernelTaskTests(unittest.TestCase):
         sources = [
             ROOT / "tests" / "age_kernel_task_harness.c",
             ROOT / "core" / "age_kernel_task.c",
+            ROOT / "core" / "age_arm64_pt.c",
         ]
         with tempfile.TemporaryDirectory() as temporary:
             executable = Path(temporary) / "age_kernel_task_harness"

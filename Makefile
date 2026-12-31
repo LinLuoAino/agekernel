@@ -10,7 +10,7 @@ endif
 include $(PLATFORM_CONFIG)
 
 # Kernel image is supplied by the user (vendor kernels are not distributed): only clean/help/payload targets do not need it.
-ifeq ($(filter clean help layout-check outer_shell.bin inner_shell.bin,$(or $(MAKECMDGOALS),all)),)
+ifeq ($(filter clean help layout-check outer_shell.bin inner_shell.bin dfm-xox,$(or $(MAKECMDGOALS),all)),)
 ifeq ($(wildcard $(KERNEL_IMAGE)),)
 $(error 缺少内核镜像 "$(KERNEL_IMAGE)"：把目标设备的 kernel 放到该路径，或改 platforms/$(PLATFORM).mk 里的 KERNEL_IMAGE；步骤见 docs/porting.md)
 endif
@@ -103,7 +103,7 @@ BOOT_PAD_TO_TEMPLATE ?= 0
 BOOT_REPACK_FLAGS = $(if $(filter 1 yes true,$(BOOT_PAD_TO_TEMPLATE)),--pad-to-template-size)
 DIAGNOSTIC_PID ?= 1
 
-.PHONY: all clean check layout-check verify unsigned-boot agent rust-memory diagnostic-xox hook-service-xox
+.PHONY: all clean check layout-check verify unsigned-boot agent rust-memory diagnostic-xox hook-service-xox dfm-xox qemu-smoke
 
 all: arrogance_firmware.bin
 
@@ -117,6 +117,11 @@ diagnostic-xox:
 hook-service-xox:
 	$(MAKE) -C examples/xox/memtest verify
 	$(MAKE) -C examples/xox/hook-service verify
+
+dfm-xox:
+	$(MAKE) -C examples/xox/dfm
+	$(MAKE) -C examples/xox/dfm verify
+	$(MAKE) -C examples/xox/dfm host-test
 
 # ============================================================
 # Inner shell - loaded into the platform-configured Arrogance reserved region
@@ -132,6 +137,7 @@ INNER_SRCS += resident/age_resident_agent.c
 INNER_SRCS += resident/age_resident_api.c
 INNER_SRCS += resident/age_resident_physmem.c
 INNER_SRCS += resident/age_resident_interrupt.c
+INNER_SRCS += resident/age_resident_ext.c
 INNER_SRCS += core/age_persist.c
 INNER_SRCS += core/age_arm64_pt.c core/age_physmem.c core/age_kernel_task.c
 INNER_SRCS += core/age_direct_mailbox.c core/age_kernel_anchors.c
@@ -301,3 +307,6 @@ layout-check:
 
 check: verify layout-check
 	python3 -m unittest discover -s tests -p 'test_*.py'
+
+qemu-smoke:
+	python3 -m unittest tests.test_age_qemu -v

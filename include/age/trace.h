@@ -117,6 +117,28 @@ age_status_t age_trace_read_virtual(
     uint64_t virtual_address,
     void *buffer,
     size_t size);
+
+/*
+ * Batched virtual read.  All ranges share one page-table descriptor cache,
+ * so upper-level walks are paid once per table page across the whole batch.
+ * Each range gets its own status and a byte count for short reads.  The
+ * return value is the first failing status (AGE_OK when every range is OK).
+ */
+struct age_trace_read_range {
+    uint64_t virtual_address;
+    void *buffer;
+    size_t size;
+    size_t completed;
+    age_status_t status;
+};
+
+age_status_t age_trace_read_virtual_batch(
+    const struct age_trace *trace,
+    const struct age_trace_snapshot *snapshot,
+    uint64_t root_physical,
+    struct age_trace_read_range *ranges,
+    uint32_t count,
+    uint32_t *completed_out);
 age_status_t age_trace_write_virtual(
     const struct age_trace *trace,
     const struct age_trace_snapshot *snapshot,

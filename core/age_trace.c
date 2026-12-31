@@ -449,3 +449,157 @@ age_status_t age_trace_write_virtual(
     }
     return AGE_OK;
 }
+
+#define AGE_TRACE_BATCH_RUN_MAX 65536U
+
+static age_status_t age_trace_translate_cached(
+    const struct age_trace *trace,
+    const struct age_trace_snapshot *snapshot,
+    uint64_t root_physical,
+    uint64_t virtual_address,
+    struct age_arm64_pt_cache *cache,
+    struct age_arm64_translation *translation)
+{
+    struct age_trace_walk_context walk;
+    age_status_t status;
+
+    if (!translation || !cache)
+        return AGE_EINVAL;
+    status = age_trace_check_common(trace, snapshot, sizeof(uint64_t));
+    if (status != AGE_OK)
+        return status;
+    if (!trace->profile_loaded)
+        return AGE_ESTATE;
+    if (!root_physical)
+        root_physical = snapshot ? snapshot->kernel_root_pa
+                                 : trace->profile.kernel_root_pa;
+    walk.trace = trace;
+    walk.snapshot = snapshot;
+    return age_arm64_pt_translate_cached(
+        &(struct age_arm64_pt_config){
+            .page_shift = trace->profile.page_shift,
+            .levels = trace->profile.levels,
+            .va_bits = trace->profile.va_bits,
+            .pa_bits = trace->profile.pa_bits,
+        },
+        age_trace_walk_read, &walk, root_physical, virtual_address, cache,
+        translation);
+}
+
+static age_status_t age_trace_batch_flush(
+    const struct age_trace *trace,
+    const struct age_trace_snapshot *snapshot,
+    uint64_t physical,
+    const void *source,
+    size_t size)
+{
+    if (!size)
+        return AGE_OK;
+    return age_trace_phys_read(trace, snapshot, physical, (void *)source,
+                                 size);
+}
+
+age_status_t age_trace_read_virtual_batch(
+    const struct age_trace *trace,
+    const struct age_trace_snapshot *snapshot,
+    uint64_t root_physical,
+    struct age_trace_read_range *ranges,
+    uint32_t count,
+    uint32_t *completed_out)
+{
+    struct age_arm64_pt_cache cache;
+    age_status_t first_error = AGE_OK;
+    uint32_t completed = 0U;
+    uint32_t index;
+
+    if (!ranges && count)
+        return AGE_EINVAL;
+    if (completed_out)
+        *completed_out = 0U;
+    age_arm64_pt_cache_init(&cache);
+    for (index = 0; index < count; ++index) {
+        struct age_trace_read_range *range = &ranges[index];
+        uint64_t virtual_address = range->virtual_address;
+        uint8_t *destination = range->buffer;
+        size_t remaining = range->size;
+        uint64_t run_physical = 0U;
+        uint8_t *run_destination = NULL;
+        size_t run_size = 0U;
+        age_status_t status;
+
+        range->completed = 0U;
+        range->status = AGE_EINVAL;
+        if (!destination && remaining) {
+            range->status = AGE_EINVAL;
+            first_error = first_error == AGE_OK ? AGE_EINVAL : first_error;
+            continue;
+        }
+        status = age_trace_check_virtual(trace, snapshot, virtual_address,
+                                           remaining);
+        if (status != AGE_OK) {
+            range->status = status;
+            first_error = first_error == AGE_OK ? status : first_error;
+            continue;
+        }
+        if (!remaining) {
+            range->status = AGE_OK;
+            ++completed;
+            continue;
+        }
+        status = AGE_OK;
+        while (remaining) {
+            struct age_arm64_translation translation;
+            size_t offset;
+            size_t chunk;
+
+            status = age_trace_translate_cached(
+                trace, snapshot, root_physical, virtual_address, &cache,
+                &translation);
+            if (status != AGE_OK)
+                break;
+            offset = (size_t)(virtual_address &
+                              (translation.page_size - 1U));
+            chunk = (size_t)translation.page_size - offset;
+            if (chunk > remaining)
+                chunk = remaining;
+            if (run_size &&
+                (translation.physical != run_physical + run_size ||
+                 run_size + chunk > AGE_TRACE_BATCH_RUN_MAX)) {
+                status = age_trace_batch_flush(
+                    trace, snapshot, run_physical, run_destination,
+                    run_size);
+                if (status != AGE_OK)
+                    break;
+                destination += run_size;
+                range->completed += run_size;
+                run_size = 0U;
+            }
+            if (!run_size) {
+                run_physical = translation.physical;
+                run_destination = destination;
+            }
+            run_size += chunk;
+            virtual_address += chunk;
+            remaining -= chunk;
+        }
+        if (run_size) {
+            age_status_t flush_status = age_trace_batch_flush(
+                trace, snapshot, run_physical, run_destination, run_size);
+
+            if (flush_status == AGE_OK) {
+                destination += run_size;
+                range->completed += run_size;
+            } else if (status == AGE_OK) {
+                status = flush_status;
+            }
+        }
+        range->status = status;
+        if (status != AGE_OK)
+            first_error = first_error == AGE_OK ? status : first_error;
+        else
+            ++completed;
+    }
+    if (completed_out)
+        *completed_out = completed;
+    return first_error;
+}

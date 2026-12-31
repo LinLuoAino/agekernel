@@ -12,6 +12,7 @@
 struct memory {
     unsigned char bytes[MEMORY_SIZE];
     age_status_t failure;
+    uint32_t read_calls;
 };
 
 #define CHECK(expression)                                                     \
@@ -35,6 +36,7 @@ static age_status_t read_memory(void *context,
     if (physical > MEMORY_SIZE || size > MEMORY_SIZE - physical)
         return AGE_ECORRUPT;
     memcpy(buffer, &memory->bytes[physical], size);
+    ++memory->read_calls;
     return AGE_OK;
 }
 
@@ -87,8 +89,49 @@ static int test_profile(void)
     profile.version = AGE_KERNEL_PROFILE_LEGACY_VERSION;
     profile.struct_size = 160U;
     CHECK(age_kernel_profile_validate(&profile) == AGE_OK);
-    profile.version = age_version(1, 3);
+    profile.version = AGE_KERNEL_PROFILE_V12_VERSION;
+    profile.struct_size = 256U;
+    CHECK(age_kernel_profile_validate(&profile) == AGE_OK);
+    profile.version = AGE_KERNEL_PROFILE_VERSION;
+    profile.struct_size = sizeof(profile);
+    CHECK(age_kernel_profile_validate(&profile) == AGE_OK);
+    profile.flags |= AGE_KERNEL_PROFILE_HAS_THREAD_ENV;
     CHECK(age_kernel_profile_validate(&profile) == AGE_EINVAL);
+    return 0;
+}
+
+static int test_cached_walk(void)
+{
+    struct memory memory;
+    struct age_arm64_pt_config config = {12U, 4U, 48U, 48U};
+    struct age_arm64_pt_cache cache;
+    struct age_arm64_translation translation;
+    uint64_t first = 0x0000001234567000ULL;
+    uint64_t second = 0x0000001234568000ULL;
+    uint32_t before;
+    age_status_t status;
+
+    memset(&memory, 0, sizeof(memory));
+    install_page(&memory, 0x1000U, 0x2000U, 0x3000U, 0x4000U,
+                 first, 0x9000U);
+    install_page(&memory, 0x1000U, 0x2000U, 0x3000U, 0x4000U,
+                 second, 0xa000U);
+    age_arm64_pt_cache_init(&cache);
+    memory.read_calls = 0U;
+    status = age_arm64_pt_translate_cached(&config, read_memory, &memory,
+                                             0x1000U, first, &cache,
+                                             &translation);
+    CHECK(status == AGE_OK);
+    CHECK(translation.physical == 0x9000U);
+    CHECK(memory.read_calls == 4U);
+    before = memory.read_calls;
+    status = age_arm64_pt_translate_cached(&config, read_memory, &memory,
+                                             0x1000U, second, &cache,
+                                             &translation);
+    CHECK(status == AGE_OK);
+    CHECK(translation.physical == 0xa000U);
+    /* Only the differing L3 descriptor is fetched; L0/L1/L2 are cached. */
+    CHECK(memory.read_calls == before + 1U);
     return 0;
 }
 
@@ -168,6 +211,7 @@ int main(void)
     CHECK(test_profile() == 0);
     CHECK(test_page_and_block() == 0);
     CHECK(test_three_level_and_errors() == 0);
+    CHECK(test_cached_walk() == 0);
     printf("age arm64 page-table harness: OK\n");
     return 0;
 }

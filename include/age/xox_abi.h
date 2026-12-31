@@ -19,6 +19,20 @@ enum age_module_capability {
     AGE_CAP_LINUX_FS = 1ULL << 17,
     AGE_CAP_LINUX_NET = 1ULL << 18,
     AGE_CAP_LINUX_HOOK = 1ULL << 19,
+    /* Generic age_ext_ops_v1 capability gates.  Unlike the legacy memory /
+     * process interfaces, every extension method group requires one of these
+     * bits in the module manifest. */
+    AGE_CAP_EXT_CLOCK = 1ULL << 20,
+    AGE_CAP_EXT_TASK = 1ULL << 21,
+    AGE_CAP_EXT_THREAD = 1ULL << 22,
+    AGE_CAP_EXT_MEMORY = 1ULL << 23,
+    AGE_CAP_EXT_DISPLAY = 1ULL << 24,
+    AGE_CAP_EXT_INPUT = 1ULL << 25,
+    AGE_CAP_EXT_ALL = AGE_CAP_EXT_CLOCK | AGE_CAP_EXT_TASK |
+                      AGE_CAP_EXT_THREAD | AGE_CAP_EXT_MEMORY |
+                      AGE_CAP_EXT_DISPLAY | AGE_CAP_EXT_INPUT,
+    /* Hook registry uses the existing Linux-hook bit; keep a generic alias. */
+    AGE_CAP_HOOK = AGE_CAP_LINUX_HOOK,
 };
 
 enum age_module_state {

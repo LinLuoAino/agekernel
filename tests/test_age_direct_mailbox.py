@@ -14,6 +14,7 @@ class ArroganceDirectMailboxTests(unittest.TestCase):
             ROOT / "tests" / "age_direct_mailbox_harness.c",
             ROOT / "core" / "age_direct_mailbox.c",
             ROOT / "core" / "age_kernel_task.c",
+            ROOT / "core" / "age_arm64_pt.c",
         ]
         with tempfile.TemporaryDirectory() as temporary:
             executable = Path(temporary) / "age_direct_mailbox_harness"

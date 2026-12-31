@@ -53,7 +53,7 @@ make signed SIGNING_KEY=path/to/key.pem   # 可选：追加 Ed25519 签名
 |---|---|---|
 | `minimal` | `make` | 最小心跳模块，直接可用 |
 | `memtest` | `make` / `make MODE=1` / `make MODE=2` | `MODE=1` 只测模块堆，`MODE=2` 只测物理内存，默认两者都测 |
-| `diagnostic` | `make PROFILE_BIN=profile.bin DIAGNOSTIC_PID=<pid>` | 需要 256 字节 kernel profile 才能构建 |
+| `diagnostic` | `make PROFILE_BIN=profile.bin DIAGNOSTIC_PID=<pid>` | 需要 320 字节 kernel profile（v1.3）才能构建 |
 
 ### manifest
 
@@ -75,7 +75,17 @@ struct age_xox_manifest {
 | 0 | `AGE_CAP_PUBLISH_SERVICE` | 允许 `service_publish` |
 | 1 | `AGE_CAP_PATCH_MODULE` | 允许提交 patch |
 | 4 | `AGE_CAP_DYNAMIC_MEMORY` | 允许 `memory_alloc/free` |
-| 其余 | `AGE_CAP_LINUX_*` | 预留给 Linux 侧能力 |
+| 16..19 | `AGE_CAP_LINUX_*` | Linux 侧能力；19 位同时用于 Hook API |
+| 20 | `AGE_CAP_EXT_CLOCK` | 允许 `now_ns` / `budget_remaining_ns` |
+| 21 | `AGE_CAP_EXT_TASK` | 允许 `task_find` / `task_module_find` |
+| 22 | `AGE_CAP_EXT_THREAD` | 允许 `thread_env`（TLS / PACGA） |
+| 23 | `AGE_CAP_EXT_MEMORY` | 允许 `task_read_batch` |
+| 24 | `AGE_CAP_EXT_DISPLAY` | 允许显示面接口 |
+| 25 | `AGE_CAP_EXT_INPUT` | 允许输入注入接口 |
+| 19 别名 | `AGE_CAP_HOOK` | 与 `AGE_CAP_LINUX_HOOK` 同值，用于 Hook API |
+
+`age_ext_ops_v1` 是当前唯一按能力位门控的接口；旧 memory / process 接口保持
+原样，不检查上述位。
 
 ---
 
@@ -229,6 +239,27 @@ Linux 内核函数入口/函数指针 hook（跨 CPU rendezvous、文本写保�
 ### 3.11 内存监视
 
 `memory_watch(ctx, request, out)` 目前是**轮询式内容监视**：记录 `(task, va, size)` 并计算哈希，后续可比较是否变化。它不是访问断点，不产生 trap。
+
+### 3.12 能力扩展：AGE ext ops（时钟 / 任务查询 / 线程环境 / 批量读 / 显示 / 输入 / Hook）
+
+`include/age/ext_ops.h` 定义通用接口 `age_ext_ops_v1`，通过
+`query_interface`（UUID `2b6f9d14-7c3a-4e58-9a01-6d5c8f2e4b73`，版本
+`0x00020000`）获取，不在上面的 35 项运行时调用里。接口取代早期的
+`age_dfm_ops_v1`，并且**按能力位门控**：
+
+- `AGE_CAP_EXT_CLOCK`：`now_ns`、`budget_remaining_ns`；
+- `AGE_CAP_EXT_TASK`：`task_find`、`task_module_find`；
+- `AGE_CAP_EXT_THREAD`：`thread_env`（TPIDR_EL0、PACGA 键、pt_regs、栈）；
+- `AGE_CAP_EXT_MEMORY`：`task_read_batch`（共享页表描述符缓存、按项状态/短读）；
+- `AGE_CAP_EXT_DISPLAY` / `AGE_CAP_EXT_INPUT`：保留原显示面 / 输入 bring-up；
+- `AGE_CAP_LINUX_HOOK`（别名 `AGE_CAP_HOOK`）：`ksym_lookup`、`stub_alloc`、
+  `hook_install/verify/remove/event_poll`。
+
+模块 manifest 必须声明所需能力位，否则 `query_interface` 或对应方法返回
+`AGE_EPERM`。方法签名、结构体布局、调用示例、批量读的页表缓存实现、
+Hook API 的所有权/回滚语义和 profile 1.3 偏移要求见
+[ext-ops.md](ext-ops.md)。使用方为 `examples/xox/dfm/`；接口追加不影响
+ABI 4.12 其它接口。
 
 ---
 

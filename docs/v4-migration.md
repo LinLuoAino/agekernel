@@ -193,7 +193,9 @@ ABI 4.9 splits memory introspection into three layers:
   VA-to-PA queries, memory watches, and event subscriptions to XOX.
 
 Profile 1.2 keeps the 1.1 prefix compatible and appends optional VMA and module
-layout fields. VMA enumeration walks the ARM64 Maple Tree from `mm_mt`; module
+layout fields. Profile 1.3 (320 bytes) keeps the 1.2 prefix and appends optional
+thread TLS/PACGA, cred and VMA path offsets; older 1.2 blobs still load and only
+the newer extension methods report AGE_ENOTSUP. VMA enumeration walks the ARM64 Maple Tree from `mm_mt`; module
 enumeration walks the profile-supplied module-list head. A backend may provide
 a live epoch for strict snapshot validation. Without one, snapshots retain
 Trace/profile consistency and are marked best-effort for concurrent Linux

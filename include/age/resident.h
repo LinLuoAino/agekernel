@@ -1,6 +1,7 @@
 #ifndef AGE_RESIDENT_H
 #define AGE_RESIDENT_H
 
+#include "age/ext_ops.h"
 #include "include/age_config.h"
 #include "age/arena.h"
 #include "age/agent_abi.h"
@@ -216,5 +217,65 @@ age_status_t age_resident_api_handle_close(
     void *context, age_module_id_t owner, age_object_handle_t handle);
 void age_resident_api_release_owner(void *context,
                                       age_module_id_t owner);
+
+/* Generic capability-extension backend (see age/ext_ops.h). */
+void age_resident_ext_init(void);
+uint64_t age_resident_ext_now_ns(void *context);
+age_status_t age_resident_ext_budget_remaining_ns(
+    void *context, uint64_t *remaining_out);
+age_status_t age_resident_ext_task_find(
+    void *context, age_module_id_t owner, age_object_handle_t snapshot,
+    const struct age_ext_task_find_request *request,
+    struct age_ext_task_info *info_out);
+age_status_t age_resident_ext_task_module_find(
+    void *context, age_module_id_t owner, age_object_handle_t snapshot,
+    age_object_handle_t task, const char *name,
+    struct age_ext_module_map_info *info_out);
+age_status_t age_resident_ext_thread_env(
+    void *context, age_module_id_t owner, age_object_handle_t snapshot,
+    age_object_handle_t task, const struct age_ext_thread_env_request *request,
+    struct age_ext_thread_env *env_out);
+age_status_t age_resident_ext_task_read_batch(
+    void *context, age_module_id_t owner, age_object_handle_t snapshot,
+    age_object_handle_t task, struct age_ext_read_item *items, uint32_t count,
+    uint32_t *completed_out);
+age_status_t age_resident_ext_display_info(
+    void *context, struct age_ext_display_info *info_out);
+age_status_t age_resident_ext_surface_create(
+    void *context, age_module_id_t owner, uint32_t width, uint32_t height,
+    uint32_t format, age_object_handle_t *surface_out, void **mapping_out,
+    size_t *size_out);
+age_status_t age_resident_ext_surface_commit(
+    void *context, age_module_id_t owner, age_object_handle_t surface,
+    const struct age_ext_rect *damage, uint32_t count);
+age_status_t age_resident_ext_surface_hide(
+    void *context, age_module_id_t owner, age_object_handle_t surface);
+age_status_t age_resident_ext_input_touch(
+    void *context, age_module_id_t owner,
+    const struct age_ext_touch_event *event);
+age_status_t age_resident_ext_input_gyro(
+    void *context, age_module_id_t owner, int32_t x, int32_t y, int32_t z,
+    uint32_t enable);
+age_status_t age_resident_ext_ksym_lookup(
+    void *context, age_module_id_t owner, age_object_handle_t snapshot,
+    const char *name, uint64_t *address_out);
+age_status_t age_resident_ext_stub_alloc(
+    void *context, age_module_id_t owner, size_t size,
+    uint64_t *kernel_va_out);
+age_status_t age_resident_ext_hook_install(
+    void *context, age_module_id_t owner,
+    const struct age_ext_hook_install_request *request,
+    age_object_handle_t *handle_out);
+age_status_t age_resident_ext_hook_verify(
+    void *context, age_module_id_t owner, age_object_handle_t handle,
+    struct age_ext_hook_status *status_out);
+age_status_t age_resident_ext_hook_remove(
+    void *context, age_module_id_t owner, age_object_handle_t handle,
+    uint32_t confirm_clear);
+age_status_t age_resident_ext_hook_event_poll(
+    void *context, age_module_id_t owner, age_object_handle_t handle,
+    struct age_ext_hook_event *events, uint32_t capacity,
+    uint32_t *count_out);
+void age_resident_ext_release_owner(void *context, age_module_id_t owner);
 
 #endif
