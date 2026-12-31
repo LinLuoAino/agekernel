@@ -46,13 +46,26 @@ Verified directly against `dist/tb322fc/running.dtb`, disassembly of
 | 4 | `SDE_METHOD_UNPIN_BLK` | Restores original `rsvp` pointer |
 | 5 | `SDE_METHOD_COMPOSE_PLAN` | Computes the verified MMIO register write sequence without writing |
 | 6 | `SDE_METHOD_MMIO_READ` | Guarded 32-bit read inside `0x0AE00000 + 0x93800` |
-| 7 | `SDE_METHOD_MMIO_WRITE` | Guarded 32-bit write inside `0x0AE00000 + 0x93800` |
+| 7 | `SDE_METHOD_MMIO_WRITE` | Reserved for ABI compatibility. Always returns `AGE_EPERM` with no response payload. |
 | 8 | `SDE_METHOD_DRAW_RECT` | Draws a single solid-fill or IOVA rectangle overlay on one LM |
 | 9 | `SDE_METHOD_CLEAR_RECT` | Clears all active overlay slots and restores LM, `SSPP_CLK_CTRL`, and CTL bits |
 | 10 | `SDE_METHOD_DRAW_BATCH` | Renders up to 4 hardware slots with automatic cross-`x=952` dual-LM split, idle SSPP/stage auto-selection, single atomic `CTL_FLUSH`, and VSYNC-synchronized EL1 keep-alive thread |
 | 11 | `SDE_METHOD_PROBE_HW` | Read-only hardware probe (`HW_REV`, `CTL` active pipes, `LM0`/`LM1` 11 stages) |
 | 12 | `SDE_METHOD_STATS` | Read-only (or `--reset`) EL1 VSYNC & keep-alive telemetry (`vsync_frames`, `pre_repairs`, `flush_repairs`, `vsync_dirty_latches`, `vsync_gap_crossings`, `max_gap_us`) |
 | 13 | `SDE_METHOD_RESUME` | Restores the last suspended overlay snapshot with fresh idle SSPP/LM auto-allocation after display wake (idempotent if already active; returns `AGE_ESTATE` while display timing or Linux pipes are not ready, `AGE_ENOENT` if cleared) |
+
+### Register write policy
+
+Treat requests forwarded by `age_bridge` as user input. The Linux gateway's
+module ID and the MDSS address allowlist cannot authorize register writes.
+Each SDE method must validate its inputs and determine the registers and
+permitted values internally. Never expose caller-selected register writes
+through a service method, including debug or batch operations.
+
+Method 7 stays disabled for all callers. The CLI has no `write` command.
+Use `draw`, `demo`, `clear` or `resume` for overlay changes. Run
+`python3 -m unittest discover -s tests -p test_age_mmio.py` from the project
+root to check that denied requests make zero MMIO writes.
 
 ### Anti-Flicker & Suspend Safety (`--keep-alive`)
 

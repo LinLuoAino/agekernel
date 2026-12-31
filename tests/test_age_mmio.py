@@ -148,6 +148,17 @@ class ArroganceMmioTests(unittest.TestCase):
                 )
                 self.assertEqual(completed.stdout.strip(), expected)
 
+    def test_sde_ctl_rejects_raw_write(self) -> None:
+        script = ROOT / "examples" / "xox" / "sde_render" / "sde_ctl.py"
+        result = subprocess.run(
+            ["python3", str(script), "--dry-run", "write", "0", "0"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(result.returncode, 2)
+        self.assertNotIn("DRY-RUN:", result.stdout)
+
     def test_sde_ctl_cli_abi_and_dry_run(self) -> None:
         script = ROOT / "examples" / "xox" / "sde_render" / "sde_ctl.py"
         completed = subprocess.run(
@@ -162,6 +173,7 @@ class ArroganceMmioTests(unittest.TestCase):
         for subcmd in (
             ["--dry-run", "info"],
             ["--dry-run", "probe"],
+            ["--dry-run", "read", "0"],
             ["--dry-run", "demo", "--pattern", "cross", "--keep-alive"],
             ["--dry-run", "resume"],
             ["--dry-run", "clear"],

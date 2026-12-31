@@ -1729,39 +1729,17 @@ static age_status_t sde_svc_mmio_read(
     return AGE_OK;
 }
 
-static age_status_t sde_svc_mmio_write(
+static age_status_t sde_svc_deny_mmio_write(
     struct age_call_context *call, void *ctx,
     const void *req_buf, size_t req_size,
     void *resp_buf, size_t *resp_size)
 {
-    struct sde_mmio_req req;
-    struct sde_mmio_resp resp;
-    uint64_t phys;
-    age_status_t st;
-
-    (void)ctx;
-    if (!sde_caller_is_trusted(call))
-        return AGE_EPERM;
-    if (!g_sde.direct_mmio_ready || !g_sde.mmio || !g_sde.runtime)
-        return AGE_ENOTSUP;
-    if (!req_buf || req_size < sizeof(req))
-        return AGE_EINVAL;
-    if (!resp_buf || !resp_size || *resp_size < sizeof(resp))
-        return AGE_ENOSPC;
-    sde_copy(&req, req_buf, sizeof(req));
-    if ((req.offset & 3U) || req.offset > SM8750_MDSS_PHYS_SIZE - 4U)
-        return AGE_EINVAL;
-    phys = SM8750_MDSS_PHYS_BASE + (uint64_t)req.offset;
-    st = g_sde.mmio->mmio_write32(g_sde.runtime->context, phys, req.value);
-    if (st != AGE_OK)
-        return st;
-    sde_zero(&resp, sizeof(resp));
-    resp.phys_addr = phys;
-    resp.offset    = req.offset;
-    resp.value     = req.value;
-    sde_copy(resp_buf, &resp, sizeof(resp));
-    *resp_size = sizeof(resp);
-    return AGE_OK;
+    /* Keep ID 7 reserved. Neither the gateway identity nor the MDSS window
+     * authorizes caller-specified register writes. */
+    (void)call; (void)ctx; (void)req_buf; (void)req_size; (void)resp_buf;
+    if (resp_size)
+        *resp_size = 0;
+    return AGE_EPERM;
 }
 
 static age_status_t sde_svc_draw_rect(
@@ -2543,7 +2521,7 @@ static age_status_t sde_publish(const struct age_xox_runtime *runtime,
     desc.required_capabilities = 0;
     desc.name                  = "sde_render";
     desc.description =
-        "SM8750 SDE: 1=info 2..4=rm 5=plan 6..7=mmio 8..10=draw 11=probe 12=stats 13=resume";
+        "SM8750 SDE: 1=info 2..4=rm 5=plan 6=read 7=denied 8..10=draw 11=probe 12=stats 13=resume";
 
     sde_zero(methods, sizeof(methods));
     methods[0].method_id = SDE_METHOD_INFO;
@@ -2559,7 +2537,7 @@ static age_status_t sde_publish(const struct age_xox_runtime *runtime,
     methods[5].method_id = SDE_METHOD_MMIO_READ;
     methods[5].implementation = sde_svc_mmio_read;
     methods[6].method_id = SDE_METHOD_MMIO_WRITE;
-    methods[6].implementation = sde_svc_mmio_write;
+    methods[6].implementation = sde_svc_deny_mmio_write;
     methods[7].method_id = SDE_METHOD_DRAW_RECT;
     methods[7].implementation = sde_svc_draw_rect;
     methods[8].method_id = SDE_METHOD_CLEAR_RECT;

@@ -24,7 +24,7 @@ enum sde_render_method_id {
     SDE_METHOD_UNPIN_BLK    = 4U,
     SDE_METHOD_COMPOSE_PLAN = 5U,
     SDE_METHOD_MMIO_READ    = 6U,
-    SDE_METHOD_MMIO_WRITE   = 7U,
+    SDE_METHOD_MMIO_WRITE   = 7U, /* Reserved. Always returns AGE_EPERM. */
     SDE_METHOD_DRAW_RECT    = 8U,
     SDE_METHOD_CLEAR_RECT   = 9U,
     SDE_METHOD_DRAW_BATCH   = 10U,
@@ -131,7 +131,7 @@ struct sde_compose_resp {
 
 struct sde_mmio_req {
     uint32_t offset;           /* Offset from SM8750_MDSS_PHYS_BASE (4-byte aligned) */
-    uint32_t value;            /* Ignored on read; 32-bit value to write on write */
+    uint32_t value;            /* Retained for ABI compatibility. Ignored on read. */
 };
 
 struct sde_mmio_resp {

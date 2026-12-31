@@ -22,7 +22,6 @@ SERVICE_UUID = "a6e4c100534445010000000000000001"
 METHOD_INFO = 1
 METHOD_COMPOSE_PLAN = 5
 METHOD_MMIO_READ = 6
-METHOD_MMIO_WRITE = 7
 METHOD_DRAW_RECT = 8
 METHOD_CLEAR_RECT = 9
 METHOD_DRAW_BATCH = 10
@@ -414,19 +413,6 @@ def cmd_read(args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_write(args: argparse.Namespace) -> int:
-    req = pack_mmio_req(parse_u32(args.offset), parse_u32(args.value))
-    st, rlen, raw = invoke_service(args, METHOD_MMIO_WRITE, req)
-    if args.dry_run:
-        return 0
-    print(f"status={st} resp_len={rlen}")
-    if st != 0 or len(raw) < struct.calcsize(FMT_MMIO_RESP):
-        return 1
-    resp = unpack_mmio_resp(raw)
-    print(f"phys=0x{resp['phys_addr']:08x} off=0x{resp['offset']:x} wrote=0x{resp['value']:08x}")
-    return 0
-
-
 def cmd_draw(args: argparse.Namespace) -> int:
     flags = 0
     if args.keep_alive:
@@ -614,11 +600,6 @@ def build_parser() -> argparse.ArgumentParser:
     sp = sub.add_parser("read", help="Read 32-bit SDE MMIO register (offset from 0x0AE00000)")
     sp.add_argument("offset")
     sp.set_defaults(func=cmd_read)
-
-    sp = sub.add_parser("write", help="Write 32-bit SDE MMIO register (offset from 0x0AE00000)")
-    sp.add_argument("offset")
-    sp.add_argument("value")
-    sp.set_defaults(func=cmd_write)
 
     sp = sub.add_parser("draw", help="Draw single solid-fill rectangle overlay")
     sp.add_argument("--x", required=True)

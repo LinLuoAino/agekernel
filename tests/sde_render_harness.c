@@ -9,6 +9,7 @@
 #include "sm8750_sde_regs.h"
 #include "sde_render_api.h"
 
+_Static_assert(SDE_METHOD_MMIO_WRITE == 7U, "reserved raw write method ID");
 _Static_assert(sizeof(struct sde_info_resp) == 72U, "sde_info_resp size");
 _Static_assert(sizeof(struct sde_mmio_req) == 8U, "sde_mmio_req size");
 _Static_assert(sizeof(struct sde_mmio_resp) == 16U, "sde_mmio_resp size");
@@ -48,6 +49,7 @@ struct sde_mock_hw {
     uint64_t mapped_base;
     size_t mapped_size;
     uint32_t regs[MOCK_MDSS_WORDS];
+    uint32_t write_calls;
     uint32_t flush_count;
     uint32_t last_flush_val;
 };
@@ -190,7 +192,10 @@ static age_status_t sim_mmio_write32(void *context, uint64_t physical,
     struct sde_mock_hw *hw = context;
     uint32_t *p;
 
-    if (!hw || (physical & 3ULL))
+    if (!hw)
+        return AGE_EINVAL;
+    hw->write_calls++;
+    if (physical & 3ULL)
         return AGE_EINVAL;
     if (!hw->mapped || physical < hw->mapped_base ||
         physical + 4ULL > hw->mapped_base + hw->mapped_size)
@@ -341,6 +346,7 @@ int main(void)
     uint8_t xox_blob[512];
     size_t xox_size;
     age_module_id_t mod_id = 0;
+    age_module_id_t gateway_id = 0;
 
     const uint64_t dma5_base = MOCK_MDSS_BASE + SM8750_SSPP_DMA5_OFF;
     const uint64_t dma4_base = MOCK_MDSS_BASE + SM8750_SSPP_DMA4_OFF;
@@ -404,6 +410,18 @@ int main(void)
     age_core_default_config(&core_cfg);
     CHECK(age_core_create(&host, &core_cfg, &core) == AGE_OK);
 
+    /* Match the resident's module order: nucleus, Linux gateway, then SDE. */
+    {
+        const struct age_module_descriptor gateway = {
+            .abi_version = AGE_ABI_VERSION,
+            .struct_size = sizeof(gateway),
+            .identity.uuid.bytes[0] = 0x5EU,
+            .name = "age.linux.gateway",
+        };
+        CHECK(age_module_register(core, &gateway, &gateway_id) == AGE_OK);
+        CHECK(gateway_id == 2U);
+    }
+
     age_xox_loader_default_config(&loader_cfg);
     loader_cfg.max_modules = 4;
     loader_cfg.executor.abi_version = AGE_XOX_EXECUTOR_ABI_VERSION;
@@ -455,6 +473,28 @@ int main(void)
                                &req, sizeof(req), &resp, &sz) == AGE_EINVAL);
     }
 
+    /* Even privileged callers must never reach raw MMIO via method 7. */
+    {
+        const age_module_id_t callers[] = { AGE_NUCLEUS_MODULE_ID, gateway_id, mod_id };
+        const struct sde_mmio_req req = { .offset = 0U, .value = 1U };
+        const uint32_t before = hw.write_calls;
+        size_t i;
+
+        for (i = 0; i < sizeof(callers) / sizeof(callers[0]); ++i) {
+            struct age_service_ref ref;
+            struct sde_mmio_resp resp;
+            size_t sz = sizeof(resp);
+            CHECK(age_service_acquire(core, callers[i], &svc_uuid,
+                                      SDE_RENDER_VERSION, &ref) == AGE_OK);
+            CHECK(age_service_call(core, &ref, SDE_METHOD_MMIO_WRITE,
+                                   &req, sizeof(req), &resp, &sz) == AGE_EPERM);
+            CHECK(sz == 0U);
+            CHECK(age_service_call(core, &ref, SDE_METHOD_MMIO_WRITE,
+                                   NULL, 0, NULL, NULL) == AGE_EPERM);
+            CHECK(hw.write_calls == before);
+        }
+    }
+
     /* 3. DRAW_RECT on left panel (LM0) with DMA5 + KEEP_ALIVE */
     {
         struct sde_draw_req req;
@@ -481,6 +521,7 @@ int main(void)
         CHECK(resp.ctl_pipe_active == ((1U << 16) | (1U << 5)));
         CHECK(resp.ctl_fetch_active == ((1U << 16) | (1U << 5)));
         CHECK(resp.ctl_flush_mask == ((1U << 14) | (1U << 6) | (1U << 17)));
+        CHECK(hw.write_calls > 0U);
         CHECK(hw.flush_count == 1U);
 
         /* Verify exact hardware register writes (including SSPP_CLK_CTRL force on) */
@@ -1036,6 +1077,7 @@ int main(void)
         struct age_patch_manifest pman;
         struct age_patch_operation pop;
         struct age_patch_transaction ptx;
+        const uint32_t before = hw.write_calls;
         size_t sz;
 
         memset(&peer_desc, 0, sizeof(peer_desc));
@@ -1066,6 +1108,7 @@ int main(void)
         sz = sizeof(mresp);
         CHECK(age_service_call(core, &peer_svc, SDE_METHOD_MMIO_WRITE,
                                &mreq, sizeof(mreq), &mresp, &sz) == AGE_EPERM);
+        CHECK(sz == 0U && hw.write_calls == before);
         memset(&dreq, 0, sizeof(dreq));
         sz = sizeof(dresp);
         CHECK(age_service_call(core, &peer_svc, SDE_METHOD_DRAW_RECT,
