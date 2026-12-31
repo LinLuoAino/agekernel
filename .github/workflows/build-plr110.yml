@@ -1,0 +1,94 @@
+name: build-plr110
+
+on:
+  workflow_dispatch:
+    inputs:
+      kernel_url:
+        description: "内核镜像 URL（仓库内无 ./kernel 时下载）"
+        required: false
+        default: "https://github.com/xiaozhangbuchi114/agekernel/releases/download/v1.0-plr110/kernel"
+      boot_template_url:
+        description: "stock boot.img 模板 URL（仓库内无 dist/plr110/boot_a_stock.img 时下载）"
+        required: false
+        default: "https://github.com/xiaozhangbuchi114/agekernel/releases/download/v1.0-plr110/boot_a_stock.img"
+      failover:
+        description: "AGE_FAILOVER（1=交接失败时降级进 Linux，0=严格 halt）"
+        required: false
+        default: "1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-plr110-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: plr110 (OnePlus 15)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install cross toolchain
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu make clang lld llvm
+          rustup target add aarch64-unknown-none
+          aarch64-linux-gnu-gcc --version | head -1
+          clang --version | head -1
+          rustc --version
+
+      - name: Fetch kernel and boot template
+        run: |
+          if [ ! -f kernel ]; then
+            test -n "${{ inputs.kernel_url }}" || { echo "缺少 ./kernel，且未提供 kernel_url" >&2; exit 1; }
+            curl -fL --retry 3 --retry-delay 2 -o kernel "${{ inputs.kernel_url }}"
+          fi
+          mkdir -p dist/plr110
+          if [ ! -f dist/plr110/boot_a_stock.img ]; then
+            test -n "${{ inputs.boot_template_url }}" || { echo "缺少 boot 模板，且未提供 boot_template_url" >&2; exit 1; }
+            curl -fL --retry 3 --retry-delay 2 -o dist/plr110/boot_a_stock.img "${{ inputs.boot_template_url }}"
+          fi
+          ls -l kernel dist/plr110/boot_a_stock.img
+
+      - name: Build AGE firmware
+        env:
+          AGE_FAILOVER: ${{ inputs.failover }}
+        run: |
+          make PLATFORM=plr110 AGE_FAILOVER=${AGE_FAILOVER:-1} -j"$(nproc)" all
+          make PLATFORM=plr110 AGE_FAILOVER=${AGE_FAILOVER:-1} verify
+
+      - name: Repack boot image (unsigned)
+        env:
+          AGE_FAILOVER: ${{ inputs.failover }}
+        run: |
+          make PLATFORM=plr110 AGE_FAILOVER=${AGE_FAILOVER:-1} unsigned-boot \
+            BOOT_TEMPLATE=dist/plr110/boot_a_stock.img \
+            BOOT_OUTPUT=dist/plr110/boot_age_failover.img
+
+      - name: Build minimal.xox and age_bridge
+        run: |
+          make -C examples/xox/minimal
+          python3 scripts/xox4_tool.py verify examples/xox/minimal/module.xox
+          aarch64-linux-gnu-gcc -static -O2 -D_GNU_SOURCE -Iinclude -o age_bridge host/age-ring/age_bridge.c
+
+      - name: Package
+        run: |
+          mkdir -p out
+          cp dist/plr110/boot_age_failover.img out/
+          cp arrogance_firmware.bin out/arrogance_firmware_plr110.bin
+          cp examples/xox/minimal/module.xox out/minimal.xox
+          cp age_bridge out/
+          (cd out && sha256sum * > SHA256SUMS.txt && ls -l)
+          { echo "### build-plr110 artifacts"; echo; echo '```'; cat out/SHA256SUMS.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: agekernel-plr110
+          path: out/
+          if-no-files-found: error
+          retention-days: 30
