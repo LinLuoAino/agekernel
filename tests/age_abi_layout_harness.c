@@ -16,6 +16,8 @@ _Static_assert(sizeof(struct age_scheduler_ops_v1) == 32U,
                "scheduler interface layout changed");
 _Static_assert(sizeof(struct age_process_ops_v1) == 88U,
                "process interface layout changed");
+_Static_assert(sizeof(struct age_mmio_ops_v1) == 32U,
+               "mmio interface layout changed");
 _Static_assert(offsetof(struct age_xox_runtime, async_submit_priority) ==
                    280U,
                "runtime 4.10 tail moved");

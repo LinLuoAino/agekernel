@@ -62,6 +62,17 @@
 #define AGE_LINEAR_VA_BASE 0x2000000000ULL
 #endif
 
+/*
+ * Guarded device MMIO allowlist (disabled by default unless explicitly
+ * configured by a platform makefile).
+ */
+#ifndef AGE_MMIO_ALLOW_BASE
+#define AGE_MMIO_ALLOW_BASE 0ULL
+#endif
+#ifndef AGE_MMIO_ALLOW_SIZE
+#define AGE_MMIO_ALLOW_SIZE 0ULL
+#endif
+
 #ifndef AGE_BOOT_TRACE_SIZE
 #define AGE_BOOT_TRACE_SIZE (4ULL * 1024ULL)
 #endif

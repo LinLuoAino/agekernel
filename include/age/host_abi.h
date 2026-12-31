@@ -32,6 +32,7 @@ enum age_host_capability {
     AGE_HOST_CAP_PAGE_TABLE_WALK = 1ULL << 7,
     AGE_HOST_CAP_KERNEL_PROFILE = 1ULL << 8,
     AGE_HOST_CAP_AGE_API = 1ULL << 9,
+    AGE_HOST_CAP_DEVICE_MMIO = 1ULL << 10,
     AGE_HOST_CAP_LSM_STATIC = 1ULL << 16,
     AGE_HOST_CAP_FTRACE = 1ULL << 17,
     AGE_HOST_CAP_KPROBE = 1ULL << 18,
@@ -155,6 +156,12 @@ struct age_host_ops {
         void *context, age_module_id_t owner,
         age_object_handle_t handle);
     void (*api_release_owner)(void *context, age_module_id_t owner);
+    age_status_t (*mmio_map)(void *context, uint64_t physical,
+                             size_t size);
+    age_status_t (*mmio_read32)(void *context, uint64_t physical,
+                                uint32_t *value_out);
+    age_status_t (*mmio_write32)(void *context, uint64_t physical,
+                                 uint32_t value);
 };
 
 #endif

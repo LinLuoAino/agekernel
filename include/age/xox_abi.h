@@ -15,6 +15,7 @@ enum age_module_capability {
     AGE_CAP_PATCH_FRAMEWORK = 1ULL << 2,
     AGE_CAP_PANIC = 1ULL << 3,
     AGE_CAP_DYNAMIC_MEMORY = 1ULL << 4,
+    AGE_CAP_MMIO = 1ULL << 5,
     AGE_CAP_LINUX_TASK = 1ULL << 16,
     AGE_CAP_LINUX_FS = 1ULL << 17,
     AGE_CAP_LINUX_NET = 1ULL << 18,

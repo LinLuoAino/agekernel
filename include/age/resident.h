@@ -17,7 +17,15 @@
 #include "age/persist.h"
 #include "age/xox_loader.h"
 
+#define AGE_MMIO_MAX_REGIONS 8U
+
 struct age_resident_mapping;
+
+struct age_resident_mmio_region {
+    uint64_t base;
+    uint64_t size;
+    bool active;
+};
 
 struct age_resident_execution {
     age_module_id_t module_id;
@@ -96,6 +104,7 @@ struct age_resident {
     uint64_t module_update_events;
     uint64_t module_update_failure_events;
     struct age_fault_report last_module_fault;
+    struct age_resident_mmio_region mmio_regions[AGE_MMIO_MAX_REGIONS];
     struct age_ipc_log_record log_records[AGE_IPC_LOG_CAPACITY];
 };
 
@@ -159,6 +168,15 @@ age_status_t age_resident_phys_write(void *context,
                                          uint64_t physical,
                                          const void *buffer,
                                          size_t size);
+age_status_t age_resident_mmio_map(void *context,
+                                   uint64_t physical,
+                                   size_t size);
+age_status_t age_resident_mmio_read32(void *context,
+                                      uint64_t physical,
+                                      uint32_t *value_out);
+age_status_t age_resident_mmio_write32(void *context,
+                                       uint64_t physical,
+                                       uint32_t value);
 age_status_t age_resident_kernel_profile_install(
     struct age_resident *resident,
     const struct age_kernel_profile *profile);

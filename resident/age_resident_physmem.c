@@ -22,6 +22,7 @@ static void age_resident_phys_copy(void *destination,
 
 static void age_resident_phys_clean(const void *address, size_t size)
 {
+#if defined(__aarch64__)
     uintptr_t line;
     uintptr_t end;
 
@@ -36,6 +37,10 @@ static void age_resident_phys_clean(const void *address, size_t size)
         line += 64U;
     }
     __asm__ volatile("dsb ish" : : : "memory");
+#else
+    (void)address;
+    (void)size;
+#endif
 }
 
 static void *age_resident_api_alloc(void *context, size_t size,
@@ -254,5 +259,184 @@ age_status_t age_resident_process_root(struct age_resident *resident,
     if (status != AGE_OK)
         return status;
     *root_physical_out = process.pgd_pa;
+    return AGE_OK;
+}
+
+static bool age_resident_ranges_overlap(uint64_t a_start,
+                                        uint64_t a_size,
+                                        uint64_t b_start,
+                                        uint64_t b_size)
+{
+    uint64_t a_end;
+    uint64_t b_end;
+
+    if (!a_size || !b_size)
+        return false;
+    if (a_start > UINT64_MAX - a_size || b_start > UINT64_MAX - b_size)
+        return true;
+    a_end = a_start + a_size;
+    b_end = b_start + b_size;
+    return a_start < b_end && b_start < a_end;
+}
+
+static bool age_resident_mmio_allowed(const struct age_resident *resident,
+                                      uint64_t physical,
+                                      size_t size)
+{
+    uint64_t allow_base = (uint64_t)AGE_MMIO_ALLOW_BASE;
+    uint64_t allow_size = (uint64_t)AGE_MMIO_ALLOW_SIZE;
+    uint64_t allow_end;
+    uint64_t end;
+
+    if (!resident || !size || physical > UINT64_MAX - size)
+        return false;
+    if (!allow_size || allow_base > UINT64_MAX - allow_size)
+        return false;
+    allow_end = allow_base + allow_size;
+    end = physical + size;
+    if (physical < allow_base || end > allow_end)
+        return false;
+    if (age_resident_ranges_overlap(physical, size,
+                                    resident->platform.gicd_base,
+                                    resident->platform.gicd_size) ||
+        age_resident_ranges_overlap(physical, size,
+                                    resident->platform.gicr_base,
+                                    resident->platform.gicr_size) ||
+        age_resident_ranges_overlap(physical, size,
+                                    (uint64_t)AGE_LOAD_ADDR,
+                                    (uint64_t)AGE_STAGE_SIZE) ||
+        age_resident_ranges_overlap(physical, size,
+                                    (uint64_t)AGE_MODULE_HEAP_ADDR,
+                                    (uint64_t)AGE_MODULE_HEAP_SIZE) ||
+        age_resident_ranges_overlap(physical, size,
+                                    (uint64_t)AGE_PHYS_WINDOW_ADDR,
+                                    (uint64_t)AGE_PHYS_WINDOW_SIZE) ||
+        age_resident_ranges_overlap(physical, size,
+                                    (uint64_t)AGE_LINEAR_PHYS_BASE,
+                                    (uint64_t)AGE_LINEAR_PHYS_SIZE))
+        return false;
+    if (resident->kernel_profile_loaded &&
+        resident->kernel_profile.physical_end >
+            resident->kernel_profile.physical_start &&
+        age_resident_ranges_overlap(
+            physical, size,
+            resident->kernel_profile.physical_start,
+            resident->kernel_profile.physical_end -
+                resident->kernel_profile.physical_start))
+        return false;
+    return true;
+}
+
+static bool age_resident_mmio_is_mapped(const struct age_resident *resident,
+                                        uint64_t physical,
+                                        size_t size)
+{
+    uint32_t index;
+
+    if (!resident || !size || physical > UINT64_MAX - size)
+        return false;
+    for (index = 0; index < AGE_MMIO_MAX_REGIONS; ++index) {
+        const struct age_resident_mmio_region *region =
+            &resident->mmio_regions[index];
+
+        if (!region->active || physical < region->base)
+            continue;
+        if (size <= region->size &&
+            physical - region->base <= region->size - size)
+            return true;
+    }
+    return false;
+}
+
+age_status_t age_resident_mmio_map(void *context,
+                                   uint64_t physical,
+                                   size_t size)
+{
+    struct age_resident *resident = context;
+    struct age_resident_mmio_region *free_slot = NULL;
+    uint64_t page_start;
+    uint64_t raw_end;
+    uint64_t page_end;
+    uint64_t page_span_u64;
+    size_t page_span;
+    uint32_t index;
+    age_status_t status;
+
+    if (!resident || !size || physical > UINT64_MAX - size)
+        return AGE_EINVAL;
+    page_start = physical & ~((uint64_t)AGE_PAGE_SIZE - 1U);
+    raw_end = physical + size;
+    if (raw_end > UINT64_MAX - (AGE_PAGE_SIZE - 1U))
+        return AGE_EINVAL;
+    page_end = (raw_end + AGE_PAGE_SIZE - 1U) &
+               ~((uint64_t)AGE_PAGE_SIZE - 1U);
+    if (page_end <= page_start)
+        return AGE_EINVAL;
+    page_span_u64 = page_end - page_start;
+    if (page_span_u64 > SIZE_MAX)
+        return AGE_EINVAL;
+    page_span = (size_t)page_span_u64;
+    if (!age_resident_mmio_allowed(resident, page_start, page_span))
+        return AGE_EPERM;
+    if (age_resident_mmio_is_mapped(resident, page_start, page_span))
+        return AGE_OK;
+    for (index = 0; index < AGE_MMIO_MAX_REGIONS; ++index) {
+        if (!resident->mmio_regions[index].active) {
+            free_slot = &resident->mmio_regions[index];
+            break;
+        }
+    }
+    if (!free_slot)
+        return AGE_ENOSPC;
+    status = age_mmu_map_device(page_start, page_span);
+    if (status != AGE_OK)
+        return status;
+    free_slot->base = page_start;
+    free_slot->size = page_span;
+    free_slot->active = true;
+    return AGE_OK;
+}
+
+age_status_t age_resident_mmio_read32(void *context,
+                                      uint64_t physical,
+                                      uint32_t *value_out)
+{
+    struct age_resident *resident = context;
+
+    if (!resident || !value_out || (physical & 3ULL))
+        return AGE_EINVAL;
+    if (!age_resident_mmio_allowed(resident, physical, sizeof(uint32_t)))
+        return AGE_EPERM;
+    if (!age_resident_mmio_is_mapped(resident, physical, sizeof(uint32_t)))
+        return AGE_ESTATE;
+#if defined(__aarch64__)
+    __asm__ volatile("dsb sy" : : : "memory");
+    *value_out = *(const volatile uint32_t *)(uintptr_t)physical;
+    __asm__ volatile("dsb ld" : : : "memory");
+#else
+    *value_out = 0;
+#endif
+    return AGE_OK;
+}
+
+age_status_t age_resident_mmio_write32(void *context,
+                                       uint64_t physical,
+                                       uint32_t value)
+{
+    struct age_resident *resident = context;
+
+    if (!resident || (physical & 3ULL))
+        return AGE_EINVAL;
+    if (!age_resident_mmio_allowed(resident, physical, sizeof(uint32_t)))
+        return AGE_EPERM;
+    if (!age_resident_mmio_is_mapped(resident, physical, sizeof(uint32_t)))
+        return AGE_ESTATE;
+#if defined(__aarch64__)
+    __asm__ volatile("dsb st" : : : "memory");
+    *(volatile uint32_t *)(uintptr_t)physical = value;
+    __asm__ volatile("dsb sy" : : : "memory");
+#else
+    (void)value;
+#endif
     return AGE_OK;
 }
