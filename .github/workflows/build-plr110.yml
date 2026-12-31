@@ -1,0 +1,55 @@
+name: build-plr110
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install toolchain
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu make clang lld llvm
+          rustup target add aarch64-unknown-none
+
+      - name: Check kernel image
+        run: |
+          test -f kernel || { echo "missing ./kernel (see docs/porting.md)"; exit 1; }
+
+      - name: Build AGE firmware (plr110, failover)
+        run: |
+          make PLATFORM=plr110 AGE_FAILOVER=1 -j"$(nproc)" all
+          make PLATFORM=plr110 AGE_FAILOVER=1 verify
+
+      - name: Repack boot image
+        if: hashFiles('dist/plr110/boot_a_stock.img') != ''
+        run: |
+          make PLATFORM=plr110 AGE_FAILOVER=1 unsigned-boot \
+            BOOT_TEMPLATE=dist/plr110/boot_a_stock.img \
+            BOOT_OUTPUT=dist/plr110/boot_age_failover.img
+
+      - name: Build XOX module and age_bridge
+        run: |
+          make -C examples/xox/minimal
+          python3 scripts/xox4_tool.py verify examples/xox/minimal/module.xox
+          aarch64-linux-gnu-gcc -static -O2 -D_GNU_SOURCE -Iinclude -o age_bridge host/age-ring/age_bridge.c
+
+      - name: Package
+        run: |
+          mkdir -p out
+          cp arrogance_firmware.bin out/
+          cp examples/xox/minimal/module.xox out/minimal.xox
+          cp age_bridge out/
+          if [ -f dist/plr110/boot_age_failover.img ]; then cp dist/plr110/boot_age_failover.img out/; fi
+          (cd out && sha256sum * > SHA256SUMS.txt)
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: agekernel-plr110
+          path: out/
