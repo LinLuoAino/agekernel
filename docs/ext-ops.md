@@ -254,7 +254,8 @@ age_status_t input_gyro(void *ctx, int32_t x, int32_t y, int32_t z,
 
 硬件后端的替换点见原文档保留的约束：DPU overlay plane 替换 surface
 后端；内核输入路径替换 touch/gyro 后端。当前 bring-up 后端仅用于证明
-ABI、所有权与生命周期。
+ABI、所有权与生命周期。DPU 方案 A 已落地的平台描述、overlay 规划和显示
+buffer pool 可测试组件见 [display-backend.md](display-backend.md)。
 
 ## 8. AGE Hook API
 

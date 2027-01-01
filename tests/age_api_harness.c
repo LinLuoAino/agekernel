@@ -185,7 +185,10 @@ static void fixture_init(struct memory *memory)
     *at(memory, 0x11110U) = 0x1122334455667788ULL;
     *at(memory, 0x11120U) = 0xa1a2a3a4a5a6a7a8ULL;
     *at(memory, 0x11128U) = 0xb1b2b3b4b5b6b7b8ULL;
-    *at(memory, 0x70004U) = 1234ULL;
+    /* 0x70004 is only 4-byte aligned; Linux allows this unaligned 8-byte
+     * access, bare-metal QEMU with MMU off does not.  The upper 32 bits are
+     * already zero after memset, so store the inode as 32-bit here. */
+    *(uint32_t *)&memory->bytes[0x70004U] = 1234U;
     *at(memory, 0x63ef0U + 256U) = 0x7ff000ULL;
     *at(memory, 0x63ef0U + 264U) = 0x401234ULL;
     *at(memory, 0x12010U) = kva(0x1000U);

@@ -17,11 +17,22 @@
 #define OWNER 42U
 
 static unsigned char fake_memory[FAKE_SIZE];
+static unsigned char fake_arena[64U * 1024U];
+static size_t fake_arena_used;
 
 void *age_arena_alloc(struct age_arena *arena, size_t size, size_t alignment)
 {
-    (void)arena; (void)size; (void)alignment;
-    return NULL;
+    void *result;
+
+    (void)arena;
+    if (!alignment)
+        alignment = 1U;
+    if (fake_arena_used > sizeof(fake_arena) ||
+        size > sizeof(fake_arena) - fake_arena_used)
+        return NULL;
+    result = &fake_arena[fake_arena_used];
+    fake_arena_used += size;
+    return result;
 }
 
 age_status_t age_arena_free(struct age_arena *arena, void *address)
@@ -182,6 +193,38 @@ int main(void)
     CHECK(read_pointer(0x2000U) == 0x2222222222222222ULL);
     age_resident_ext_release_owner(&resident, OWNER);
     CHECK(read_pointer(0x2000U) == 0x1111111111111111ULL);
+
+    /* Display methods currently expose the software arena surface. */
+    memset(&resident, 0, sizeof(resident));
+    resident.arena.size = sizeof(fake_arena);
+    resident.kernel_profile = profile;
+    resident.kernel_profile_loaded = true;
+    fake_arena_used = 0U;
+    age_resident_ext_init();
+    {
+        struct age_ext_display_info display_info;
+        struct age_ext_rect damage = {0, 0, 64, 64};
+        age_object_handle_t surface = 0U;
+        void *mapping = NULL;
+        size_t surface_size = 0U;
+
+        CHECK(age_resident_ext_display_info(&resident, &display_info) ==
+              AGE_OK);
+        CHECK(display_info.width == 1280U && display_info.height == 720U);
+        CHECK(display_info.format == AGE_EXT_FORMAT_ARGB8888);
+        CHECK(age_resident_ext_surface_create(
+                  &resident, OWNER, 64U, 64U, AGE_EXT_FORMAT_ARGB8888,
+                  &surface, &mapping, &surface_size) == AGE_OK);
+        CHECK(surface && mapping && surface_size >= 64U * 64U * 4U);
+        CHECK(age_resident_ext_surface_commit(&resident, OWNER, surface,
+                                               &damage, 1U) == AGE_OK);
+        CHECK(age_resident_ext_surface_commit(&resident, OWNER + 1U, surface,
+                                               &damage, 1U) == AGE_ESTALE);
+        CHECK(age_resident_ext_surface_hide(&resident, OWNER, surface) ==
+              AGE_OK);
+        CHECK(age_resident_ext_surface_commit(&resident, OWNER, surface,
+                                               &damage, 1U) == AGE_ESTATE);
+    }
 
     /* Text hooks are explicitly unsupported. */
     request.flags = AGE_EXT_HOOK_TEXT_ENTRY;

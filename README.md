@@ -220,6 +220,7 @@ AGE 不需要经过 Linux 就能读写物理内存：resident 在启动时把 DR
 
 - [开发者 API 参考](docs/xox-api.md)：模块格式、生命周期、35 个运行时调用、IPC 操作码、状态码、桥接工具。
 - [能力扩展接口](docs/ext-ops.md)：`age_ext_ops_v1` 的调用方式、能力位、`task_find` / `task_module_find` / `thread_env` / 批量页表缓存读 / AGE Hook API。
+- [DPU overlay 显示后端基础](docs/display-backend.md)：SM8750 SDE 平台描述、overlay 资源规划、显示 buffer pool 与 QEMU 测试。
 - [移植教程](docs/porting.md)：新设备的平台宏、内存布局分析、DTB 保留区、LKM vermagic、验证清单与故障定位。
 - [v4 迁移说明](docs/v4-migration.md)：从旧命名（ghost）迁移到 AGE 的差异记录。
 

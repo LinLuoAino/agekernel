@@ -84,6 +84,17 @@ class ArroganceQemuSmokeTests(unittest.TestCase):
             "age api harness: OK",
         )
 
+    def test_display_harness(self) -> None:
+        self._build_and_run(
+            "display",
+            [
+                ROOT / "tests" / "age_display_harness.c",
+                ROOT / "tests" / "age_qemu_libc.c",
+                ROOT / "resident" / "age_resident_display.c",
+            ],
+            "age display harness: OK",
+        )
+
     def test_hook_harness(self) -> None:
         self._build_and_run(
             "hook",

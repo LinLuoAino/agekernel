@@ -138,6 +138,7 @@ INNER_SRCS += resident/age_resident_api.c
 INNER_SRCS += resident/age_resident_physmem.c
 INNER_SRCS += resident/age_resident_interrupt.c
 INNER_SRCS += resident/age_resident_ext.c
+INNER_SRCS += resident/age_resident_display.c
 INNER_SRCS += core/age_persist.c
 INNER_SRCS += core/age_arm64_pt.c core/age_physmem.c core/age_kernel_task.c
 INNER_SRCS += core/age_direct_mailbox.c core/age_kernel_anchors.c
