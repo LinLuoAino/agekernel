@@ -13,6 +13,23 @@ struct age_kernel_process {
     uint64_t start_boottime;
 };
 
+enum age_kernel_task_filter_flag {
+    AGE_KERNEL_TASK_FILTER_PID = 1U << 0,
+    AGE_KERNEL_TASK_FILTER_TGID = 1U << 1,
+    AGE_KERNEL_TASK_FILTER_COMM = 1U << 2,
+    AGE_KERNEL_TASK_FILTER_CMDLINE = 1U << 3,
+    AGE_KERNEL_TASK_FILTER_UID = 1U << 4,
+};
+
+struct age_kernel_task_filter {
+    uint32_t flags;
+    uint32_t pid;
+    uint32_t tgid;
+    uint32_t uid;
+    const char *comm;
+    const char *cmdline;
+};
+
 age_status_t age_kernel_profile_va_to_pa(
     const struct age_kernel_profile *profile,
     uint64_t virtual_address,
@@ -29,6 +46,12 @@ age_status_t age_kernel_find_process_by_comm(
     age_phys_read_fn read,
     void *context,
     const char *comm,
+    struct age_kernel_process *process_out);
+age_status_t age_kernel_find_task(
+    const struct age_kernel_profile *profile,
+    age_phys_read_fn read,
+    void *context,
+    const struct age_kernel_task_filter *filter,
     struct age_kernel_process *process_out);
 age_status_t age_kernel_profile_probe(
     const struct age_kernel_profile *profile,

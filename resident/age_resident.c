@@ -1902,6 +1902,7 @@ static age_status_t age_resident_initialize(struct age_resident *resident,
                                                 uint64_t mpidr,
                                                 uint32_t psci_conduit)
 {
+    age_resident_ext_init();
     struct age_xox_loader_config loader_config;
     struct age_xox_executor_ops executor;
     struct age_core_config core_config;
@@ -2045,6 +2046,24 @@ static age_status_t age_resident_initialize(struct age_resident *resident,
     host.api_event_poll = age_resident_api_event_poll;
     host.api_handle_close = age_resident_api_handle_close;
     host.api_release_owner = age_resident_api_release_owner;
+    host.ext_now_ns = age_resident_ext_now_ns;
+    host.ext_budget_remaining_ns = age_resident_ext_budget_remaining_ns;
+    host.ext_task_find = age_resident_ext_task_find;
+    host.ext_task_module_find = age_resident_ext_task_module_find;
+    host.ext_thread_env = age_resident_ext_thread_env;
+    host.ext_task_read_batch = age_resident_ext_task_read_batch;
+    host.ext_display_info = age_resident_ext_display_info;
+    host.ext_surface_create = age_resident_ext_surface_create;
+    host.ext_surface_commit = age_resident_ext_surface_commit;
+    host.ext_surface_hide = age_resident_ext_surface_hide;
+    host.ext_input_touch = age_resident_ext_input_touch;
+    host.ext_input_gyro = age_resident_ext_input_gyro;
+    host.ext_ksym_lookup = age_resident_ext_ksym_lookup;
+    host.ext_stub_alloc = age_resident_ext_stub_alloc;
+    host.ext_hook_install = age_resident_ext_hook_install;
+    host.ext_hook_verify = age_resident_ext_hook_verify;
+    host.ext_hook_remove = age_resident_ext_hook_remove;
+    host.ext_hook_event_poll = age_resident_ext_hook_event_poll;
     age_core_default_config(&core_config);
     core_config.max_execution_slots = 1;
     status = age_core_create(&host, &core_config, &resident->core);

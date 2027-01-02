@@ -111,6 +111,13 @@ struct age_model_snapshot_scope {
     uint8_t local_active;
 };
 
+static age_status_t age_model_read_file_path(
+    struct age_model *model,
+    const struct age_trace_snapshot *snapshot,
+    uint64_t file_va,
+    char *path,
+    size_t capacity);
+
 static void age_model_zero(void *address, size_t size)
 {
     uint8_t *bytes = address;
@@ -900,6 +907,10 @@ static age_status_t age_model_region_read(
     if (status == AGE_OK)
         status = age_model_file_identity(model, snapshot, file_va,
                                            &region->file);
+    if (status == AGE_OK && file_va &&
+        (model->trace->profile.flags & AGE_KERNEL_PROFILE_HAS_VMA_PATH))
+        (void)age_model_read_file_path(model, snapshot, file_va,
+                                         region->name, sizeof(region->name));
     if (status != AGE_OK || region->start >= region->end) {
         age_model_object_release(vma_object);
         return status == AGE_OK ? AGE_ECORRUPT : status;
@@ -1193,4 +1204,483 @@ void age_model_release_owner(struct age_model *model,
             model->objects[index].owner == owner)
             age_model_object_release(&model->objects[index]);
     }
+}
+
+/* ── Extended task query helpers (capability extension) ─────────────── */
+
+static bool age_model_path_matches(const char *path, const char *name)
+{
+    size_t path_len;
+    size_t name_len;
+
+    if (!path || !name || !name[0])
+        return false;
+    path_len = 0U;
+    while (path[path_len])
+        ++path_len;
+    name_len = 0U;
+    while (name[name_len])
+        ++name_len;
+    if (name_len > path_len)
+        return false;
+    if (path_len == name_len)
+        return true;
+    if (path[path_len - name_len - 1U] != '/')
+        return false;
+    {
+        size_t index;
+
+        for (index = 0U; index < name_len; ++index) {
+            if (path[path_len - name_len + index] != name[index])
+                return false;
+        }
+    }
+    return true;
+}
+
+static age_status_t age_model_read_file_path(
+    struct age_model *model,
+    const struct age_trace_snapshot *snapshot,
+    uint64_t file_va,
+    char *path,
+    size_t capacity)
+{
+    const struct age_kernel_ext_offsets *ext =
+        &model->trace->profile.ext;
+    uint64_t dentry_va;
+    uint64_t name_va;
+    uint64_t address;
+    uint64_t field_va;
+    size_t length = 0U;
+    age_status_t status;
+
+    if (!file_va || !path || !capacity)
+        return AGE_EINVAL;
+    if (!(model->trace->profile.flags &
+          AGE_KERNEL_PROFILE_HAS_VMA_PATH) ||
+        !ext->file_f_path || !ext->path_dentry || !ext->dentry_name ||
+        !ext->qstr_name)
+        return AGE_ENOTSUP;
+    address = file_va;
+    if (!age_model_add(address, ext->file_f_path, &address) ||
+        !age_model_add(address, ext->path_dentry, &field_va))
+        return AGE_ECORRUPT;
+    status = age_model_read_kernel(model, snapshot, field_va, &dentry_va,
+                                     sizeof(dentry_va));
+    if (status != AGE_OK || !dentry_va)
+        return status == AGE_OK ? AGE_ENOENT : status;
+    if (!age_model_add(dentry_va, ext->dentry_name, &address) ||
+        !age_model_add(address, ext->qstr_name, &field_va))
+        return AGE_ECORRUPT;
+    status = age_model_read_kernel(model, snapshot, field_va, &name_va,
+                                     sizeof(name_va));
+    if (status != AGE_OK || !name_va)
+        return status == AGE_OK ? AGE_ENOENT : status;
+    while (length + 1U < capacity) {
+        char character;
+
+        status = age_model_read_kernel(model, snapshot,
+                                         name_va + length, &character, 1U);
+        if (status != AGE_OK)
+            return status;
+        path[length++] = character;
+        if (!character)
+            return AGE_OK;
+    }
+    path[capacity - 1U] = '\0';
+    return AGE_OK;
+}
+
+age_status_t age_model_task_find(
+    struct age_model *model,
+    age_module_id_t owner,
+    const struct age_trace_snapshot *snapshot,
+    const struct age_kernel_task_filter *filter,
+    struct age_model_task_query_info *info_out)
+{
+    struct age_model_snapshot_scope scope;
+    struct age_model_reader reader;
+    struct age_kernel_process process;
+    age_status_t status;
+
+    (void)owner;
+    if (!model || !filter || !info_out)
+        return AGE_EINVAL;
+    status = age_model_snapshot_acquire(model, snapshot, &scope);
+    if (status != AGE_OK)
+        return status;
+    reader.model = model;
+    reader.snapshot = scope.snapshot;
+    status = age_kernel_find_task(&model->trace->profile,
+                                    age_model_read_physical, &reader,
+                                    filter, &process);
+    if (status == AGE_OK) {
+        const struct age_kernel_offsets *offsets =
+            &model->trace->profile.offsets;
+        const struct age_kernel_ext_offsets *ext =
+            &model->trace->profile.ext;
+        uint8_t comm[16];
+        uint64_t field_va;
+
+        age_model_zero(info_out, sizeof(*info_out));
+        info_out->pid = process.pid;
+        info_out->tgid = process.tgid;
+        info_out->start_boottime = process.start_boottime;
+        if (offsets->task_comm) {
+            status = age_model_read_field(model, scope.snapshot, process.task_va,
+                                            offsets->task_comm, comm,
+                                            sizeof(comm));
+            if (status != AGE_OK)
+                goto out;
+            {
+                size_t index;
+
+                for (index = 0U;
+                     index < sizeof(comm) && index + 1U < sizeof(info_out->comm);
+                     ++index) {
+                    info_out->comm[index] = (char)comm[index];
+                    if (!comm[index])
+                        break;
+                }
+            }
+        }
+        if ((model->trace->profile.flags & AGE_KERNEL_PROFILE_HAS_CRED) &&
+            ext->task_cred && ext->cred_uid) {
+            uint64_t cred_va = 0;
+            uint32_t uid = 0U;
+
+            status = age_model_read_field(model, scope.snapshot, process.task_va,
+                                            ext->task_cred, &cred_va,
+                                            sizeof(cred_va));
+            if (status == AGE_OK && cred_va &&
+                age_model_add(cred_va, ext->cred_uid, &field_va))
+                status = age_model_read_field(model, scope.snapshot, cred_va,
+                                                ext->cred_uid, &uid,
+                                                sizeof(uid));
+            if (status == AGE_OK)
+                info_out->uid = uid;
+        }
+        if ((model->trace->profile.flags & AGE_KERNEL_PROFILE_HAS_THREAD_ENV) &&
+            ext->task_state) {
+            uint32_t state = 0U;
+
+            status = age_model_read_field(model, scope.snapshot, process.task_va,
+                                            ext->task_state, &state,
+                                            sizeof(state));
+            if (status == AGE_OK)
+                info_out->state = state;
+        }
+        status = status == AGE_OK ? AGE_OK : status;
+    }
+out:
+    return age_model_snapshot_release(model, &scope, status);
+}
+
+age_status_t age_model_task_read_batch(
+    struct age_model *model,
+    age_module_id_t owner,
+    const struct age_trace_snapshot *snapshot,
+    age_object_handle_t task,
+    struct age_trace_read_range *ranges,
+    uint32_t count,
+    uint32_t *completed_out)
+{
+    struct age_model_snapshot_scope scope;
+    struct age_model_object *object = age_model_object_get(
+        model, owner, task, AGE_MODEL_OBJECT_TASK);
+    age_status_t status;
+
+    if (!object || (!ranges && count))
+        return AGE_EINVAL;
+    status = age_model_object_current(model, object);
+    if (status != AGE_OK)
+        return status;
+    status = age_model_snapshot_acquire(model, snapshot, &scope);
+    if (status != AGE_OK)
+        return status;
+    status = age_trace_read_virtual_batch(
+        model->trace, scope.snapshot, object->value.task.process.pgd_pa,
+        ranges, count, completed_out);
+    return age_model_snapshot_release(model, &scope, status);
+}
+
+static age_status_t age_model_stack_range(
+    struct age_model *model,
+    age_module_id_t owner,
+    const struct age_trace_snapshot *snapshot,
+    age_object_handle_t task,
+    uint64_t start_stack,
+    uint64_t *start_out,
+    uint64_t *end_out)
+{
+    age_object_handle_t mm;
+    age_object_handle_t cursor;
+    age_status_t status;
+
+    *start_out = 0U;
+    *end_out = 0U;
+    status = age_model_mm_open(model, owner, snapshot, task, &mm, NULL);
+    if (status != AGE_OK)
+        return status;
+    status = age_model_regions_begin(model, owner, snapshot, mm, &cursor);
+    if (status == AGE_OK) {
+        for (;;) {
+            struct age_memory_region region;
+            uint32_t count = 0U;
+
+            status = age_model_regions_next(model, owner, snapshot, cursor,
+                                              &region, 1U, &count);
+            if (status != AGE_OK || !count)
+                break;
+            if ((region.flags & 0x100ULL) /* VM_GROWSDOWN */ &&
+                start_stack >= region.start && start_stack <= region.end) {
+                *start_out = region.start;
+                *end_out = region.end;
+                (void)age_model_handle_close(model, owner, region.vma);
+                break;
+            }
+            (void)age_model_handle_close(model, owner, region.vma);
+        }
+        if (!*start_out && start_stack) {
+            *start_out = start_stack & ~0xfffULL;
+            *end_out = *start_out + 0x1000ULL;
+        }
+        (void)age_model_handle_close(model, owner, cursor);
+    }
+    (void)age_model_handle_close(model, owner, mm);
+    return AGE_OK;
+}
+
+age_status_t age_model_task_module_find(
+    struct age_model *model,
+    age_module_id_t owner,
+    const struct age_trace_snapshot *snapshot,
+    age_object_handle_t task,
+    const char *name,
+    struct age_model_module_map *info_out)
+{
+    struct age_model_snapshot_scope scope;
+    struct age_model_object *object = age_model_object_get(
+        model, owner, task, AGE_MODEL_OBJECT_TASK);
+    age_object_handle_t mm;
+    age_object_handle_t cursor;
+    age_status_t status;
+    bool found = false;
+
+    if (!object || !name || !name[0] || !info_out)
+        return AGE_EINVAL;
+    if (!(model->trace->profile.flags & AGE_KERNEL_PROFILE_HAS_VMA_PATH))
+        return AGE_ENOTSUP;
+    status = age_model_object_current(model, object);
+    if (status != AGE_OK)
+        return status;
+    age_model_zero(info_out, sizeof(*info_out));
+    status = age_model_snapshot_acquire(model, snapshot, &scope);
+    if (status != AGE_OK)
+        return status;
+    status = age_model_mm_open(model, owner, scope.snapshot, task, &mm, NULL);
+    if (status != AGE_OK)
+        return age_model_snapshot_release(model, &scope, status);
+    status = age_model_regions_begin(model, owner, scope.snapshot, mm, &cursor);
+    if (status != AGE_OK) {
+        (void)age_model_handle_close(model, owner, mm);
+        return age_model_snapshot_release(model, &scope, status);
+    }
+    for (;;) {
+        struct age_memory_region region;
+        uint32_t count = 0U;
+
+        status = age_model_regions_next(model, owner, scope.snapshot, cursor,
+                                          &region, 1U, &count);
+        if (status != AGE_OK || !count)
+            break;
+        if (region.name[0] && age_model_path_matches(region.name, name)) {
+            if (!found || region.start < info_out->base)
+                info_out->base = region.start;
+            if (!found || region.end > info_out->end)
+                info_out->end = region.end;
+            if (region.flags & 0x4ULL /* VM_EXEC */) {
+                if (!info_out->text_end || region.start < info_out->text_base)
+                    info_out->text_base = region.start;
+                if (region.end > info_out->text_end)
+                    info_out->text_end = region.end;
+            } else {
+                if (!info_out->data_end || region.start < info_out->data_base)
+                    info_out->data_base = region.start;
+                if (region.end > info_out->data_end)
+                    info_out->data_end = region.end;
+            }
+            if (region.file.valid) {
+                info_out->inode = region.file.inode;
+                info_out->device = region.file.device;
+            }
+            info_out->flags = region.flags;
+            found = true;
+        }
+        (void)age_model_handle_close(model, owner, region.vma);
+        if (status != AGE_OK)
+            break;
+    }
+    (void)age_model_handle_close(model, owner, cursor);
+    (void)age_model_handle_close(model, owner, mm);
+    if (status == AGE_OK && !found)
+        status = AGE_ENOENT;
+    return age_model_snapshot_release(model, &scope, status);
+}
+
+age_status_t age_model_thread_env(
+    struct age_model *model,
+    age_module_id_t owner,
+    const struct age_trace_snapshot *snapshot,
+    age_object_handle_t task,
+    uint32_t tid,
+    const char *comm,
+    struct age_model_thread_env *env_out)
+{
+    struct age_model_snapshot_scope scope;
+    struct age_model_object *object = age_model_object_get(
+        model, owner, task, AGE_MODEL_OBJECT_TASK);
+    struct age_kernel_process process;
+    const struct age_kernel_offsets *offsets =
+        &model->trace->profile.offsets;
+    const struct age_kernel_ext_offsets *ext =
+        &model->trace->profile.ext;
+    age_status_t status;
+
+    if (!object || !env_out || (!tid && !comm))
+        return AGE_EINVAL;
+    if (!(model->trace->profile.flags & AGE_KERNEL_PROFILE_HAS_THREAD_ENV))
+        return AGE_ENOTSUP;
+    status = age_model_object_current(model, object);
+    if (status != AGE_OK)
+        return status;
+    age_model_zero(env_out, sizeof(*env_out));
+    if (!comm && tid == object->value.task.process.pid) {
+        process = object->value.task.process;
+    } else {
+        age_model_zero(&process, sizeof(process));
+    }
+    status = age_model_snapshot_acquire(model, snapshot, &scope);
+    if (status != AGE_OK)
+        return status;
+    if (!process.pid) {
+        struct age_kernel_task_filter filter;
+        struct age_model_reader reader;
+
+        age_model_zero(&filter, sizeof(filter));
+        filter.flags = 0U;
+        if (tid) {
+            filter.flags |= AGE_KERNEL_TASK_FILTER_PID;
+            filter.pid = tid;
+        }
+        if (comm) {
+            filter.flags |= AGE_KERNEL_TASK_FILTER_COMM;
+            filter.comm = comm;
+        }
+        if (offsets->task_tgid) {
+            filter.flags |= AGE_KERNEL_TASK_FILTER_TGID;
+            filter.tgid = object->value.task.process.tgid
+                              ? object->value.task.process.tgid
+                              : object->value.task.process.pid;
+        }
+        reader.model = model;
+        reader.snapshot = scope.snapshot;
+        status = age_kernel_find_task(&model->trace->profile,
+                                        age_model_read_physical, &reader,
+                                        &filter, &process);
+        if (status != AGE_OK)
+            return age_model_snapshot_release(model, &scope, status);
+    }
+    env_out->tid = process.pid;
+    env_out->tgid = process.tgid;
+    env_out->start_boottime = process.start_boottime;
+    env_out->task_va = process.task_va;
+    if (offsets->task_comm) {
+        uint8_t comm_bytes[16];
+        size_t index;
+
+        status = age_model_read_field(model, scope.snapshot, process.task_va,
+                                        offsets->task_comm, comm_bytes,
+                                        sizeof(comm_bytes));
+        if (status != AGE_OK)
+            return age_model_snapshot_release(model, &scope, status);
+        for (index = 0U;
+             index < sizeof(comm_bytes) && index + 1U < sizeof(env_out->comm);
+             ++index) {
+            env_out->comm[index] = (char)comm_bytes[index];
+            if (!comm_bytes[index])
+                break;
+        }
+    }
+    if (ext->task_state) {
+        uint32_t state = 0U;
+
+        status = age_model_read_field(model, scope.snapshot, process.task_va,
+                                        ext->task_state, &state,
+                                        sizeof(state));
+        if (status == AGE_OK)
+            env_out->state = state;
+    }
+    {
+        uint64_t thread_va;
+        uint64_t field_va;
+        uint64_t tp_value = 0U;
+        uint64_t apga[2] = {0U, 0U};
+        uint64_t stack_base = 0U;
+        uint64_t kernel_stack_size;
+        uint64_t start_stack = 0U;
+
+        if (!age_model_add(process.task_va, ext->task_thread, &thread_va))
+            return age_model_snapshot_release(model, &scope, AGE_ECORRUPT);
+        if (!age_model_add(thread_va, ext->thread_tp_value, &field_va))
+            return age_model_snapshot_release(model, &scope, AGE_ECORRUPT);
+        status = age_model_read_kernel(model, scope.snapshot, field_va,
+                                         &tp_value, sizeof(tp_value));
+        if (status != AGE_OK)
+            return age_model_snapshot_release(model, &scope, status);
+        if (!age_model_add(thread_va, ext->thread_apga, &field_va))
+            return age_model_snapshot_release(model, &scope, AGE_ECORRUPT);
+        status = age_model_read_kernel(model, scope.snapshot, field_va,
+                                         apga, sizeof(apga));
+        if (status != AGE_OK)
+            return age_model_snapshot_release(model, &scope, status);
+        if (!age_model_add(process.task_va, ext->task_stack, &field_va))
+            return age_model_snapshot_release(model, &scope, AGE_ECORRUPT);
+        status = age_model_read_kernel(model, scope.snapshot, field_va,
+                                         &stack_base, sizeof(stack_base));
+        if (status != AGE_OK)
+            return age_model_snapshot_release(model, &scope, status);
+        env_out->tpidr_el0 = tp_value;
+        env_out->apga_lo = apga[0];
+        env_out->apga_hi = apga[1];
+        env_out->kernel_stack_base = stack_base;
+        kernel_stack_size = model->trace->profile.kernel_stack_size
+                                ? model->trace->profile.kernel_stack_size
+                                : AGE_KERNEL_DEFAULT_STACK_SIZE;
+        env_out->kernel_stack_size = kernel_stack_size;
+        if (stack_base && kernel_stack_size > 272U) {
+            uint64_t pt_regs = stack_base + kernel_stack_size - 272U;
+
+            status = age_model_read_kernel(
+                model, scope.snapshot, pt_regs + 256U, &env_out->user_sp,
+                sizeof(env_out->user_sp));
+            if (status == AGE_OK)
+                status = age_model_read_kernel(
+                    model, scope.snapshot, pt_regs + 264U, &env_out->user_pc,
+                    sizeof(env_out->user_pc));
+            if (status != AGE_OK)
+                return age_model_snapshot_release(model, &scope, status);
+        }
+        if (ext->mm_start_stack && process.mm_va) {
+            status = age_model_read_field(
+                model, scope.snapshot, process.mm_va, ext->mm_start_stack,
+                &start_stack, sizeof(start_stack));
+            if (status == AGE_OK && start_stack)
+                (void)age_model_stack_range(model, owner, scope.snapshot, task,
+                                              start_stack,
+                                              &env_out->user_stack_start,
+                                              &env_out->user_stack_end);
+        }
+    }
+    return age_model_snapshot_release(model, &scope, AGE_OK);
 }

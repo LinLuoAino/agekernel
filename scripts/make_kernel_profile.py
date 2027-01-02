@@ -20,9 +20,10 @@ from typing import Iterable
 
 
 MAGIC = 0x4B454741
-VERSION = (1 << 16) | 2
+VERSION = (1 << 16) | 3
 LEGACY_SIZE = 160
-PROFILE_SIZE = 256
+V12_SIZE = 256
+PROFILE_SIZE = 320
 BUILD_ID_SIZE = 32
 
 ANCHORS_MAGIC = 0x414B4741
@@ -39,6 +40,9 @@ HAS_INIT_TASK = 1 << 2
 HAS_PAGE_OFFSET = 1 << 3
 HAS_VMA_MODEL = 1 << 4
 HAS_MODULE_MODEL = 1 << 5
+HAS_THREAD_ENV = 1 << 6
+HAS_CRED = 1 << 7
+HAS_VMA_PATH = 1 << 8
 
 OFFSET_NAMES = (
     "task_tasks", "task_pid", "task_tgid", "task_comm", "task_mm",
@@ -52,22 +56,39 @@ OFFSET_NAMES = (
     "module_memory_stride",
 )
 
+EXT_OFFSET_NAMES = (
+    "task_state", "task_thread", "task_stack", "task_cred", "cred_uid",
+    "cred_euid", "thread_tp_value", "thread_apga", "mm_start_stack",
+    "file_f_path", "path_dentry", "dentry_name", "qstr_name",
+)
+
 TYPE_MEMBERS = {
     "task_struct": {
         "tasks": "task_tasks", "pid": "task_pid", "tgid": "task_tgid",
         "comm": "task_comm", "mm": "task_mm",
         "start_boottime": "task_start_boottime",
+        "__state": "task_state", "thread": "task_thread",
+        "stack": "task_stack", "cred": "task_cred",
     },
     "mm_struct": {
         "pgd": "mm_pgd", "mm_mt": "mm_mt", "arg_start": "mm_arg_start",
-        "arg_end": "mm_arg_end",
+        "arg_end": "mm_arg_end", "start_stack": "mm_start_stack",
     },
     "vm_area_struct": {
         "vm_start": "vma_vm_start", "vm_end": "vma_vm_end",
         "vm_flags": "vma_vm_flags", "vm_file": "vma_vm_file",
         "vm_next": "vma_vm_next",
     },
-    "file": {"f_inode": "file_f_inode"},
+    "thread_struct": {
+        "tp_value": "thread_tp_value", "uw.tp_value": "thread_tp_value",
+        "apga": "thread_apga", "keys.apga": "thread_apga",
+        "keys_user.apga": "thread_apga",
+    },
+    "cred": {"uid": "cred_uid", "euid": "cred_euid"},
+    "file": {"f_inode": "file_f_inode", "f_path": "file_f_path"},
+    "path": {"dentry": "path_dentry"},
+    "dentry": {"d_name": "dentry_name"},
+    "qstr": {"name": "qstr_name"},
     "inode": {
         "i_ino": "inode_i_ino", "i_generation": "inode_i_generation",
         "i_sb": "inode_i_sb",
@@ -225,24 +246,47 @@ def btf_members(path: Path | None) -> dict[str, dict[str, int]]:
     records = value.get("types") if isinstance(value, dict) else value
     if not isinstance(records, list):
         raise ValueError("BTF JSON must contain a types array")
+    by_id = {record.get("id"): record for record in records
+             if isinstance(record, dict) and record.get("id") is not None}
+
+    def member_offset(member: dict) -> int | None:
+        bit_offset = member.get("bit_offset", member.get("offset"))
+        if isinstance(bit_offset, str):
+            bit_offset = int(bit_offset, 0)
+        if isinstance(bit_offset, int) and bit_offset >= 0:
+            return bit_offset // 8
+        return None
+
+    def flatten(record: dict, prefix: str, base: int, depth: int,
+                parsed: dict[str, int]) -> None:
+        members = record.get("members", [])
+        if not isinstance(members, list) or depth > 4:
+            return
+        for member in members:
+            if not isinstance(member, dict):
+                continue
+            offset = member_offset(member)
+            if offset is None:
+                continue
+            name = member.get("name")
+            path = f"{prefix}.{name}" if prefix and name else (name or prefix)
+            if path:
+                parsed[path] = base + offset
+            nested = by_id.get(member.get("type"))
+            if isinstance(nested, dict) and nested.get("kind", "").upper() in {
+                    "STRUCT", "UNION"}:
+                flatten(nested, path, base + offset, depth + 1, parsed)
+
     result: dict[str, dict[str, int]] = {}
     for record in records:
         if not isinstance(record, dict) or record.get("kind", "").upper() not in {
                 "STRUCT", "UNION"}:
             continue
         name = record.get("name")
-        members = record.get("members", [])
-        if not isinstance(name, str) or not isinstance(members, list):
+        if not isinstance(name, str):
             continue
         parsed: dict[str, int] = {}
-        for member in members:
-            if not isinstance(member, dict) or not isinstance(member.get("name"), str):
-                continue
-            bit_offset = member.get("bit_offset", member.get("offset"))
-            if isinstance(bit_offset, str):
-                bit_offset = int(bit_offset, 0)
-            if isinstance(bit_offset, int) and bit_offset >= 0:
-                parsed[member["name"]] = bit_offset // 8
+        flatten(record, "", 0, 0, parsed)
         result[name] = parsed
     return result
 
@@ -323,6 +367,14 @@ def pack_profile(args: argparse.Namespace, offsets: dict[str, int],
     module_required = ("module_list", "module_name", "module_name_size")
     if modules_head and all(name in offsets and offsets[name] for name in module_required):
         flags |= HAS_MODULE_MODEL
+    thread_required = ("task_thread", "thread_tp_value", "thread_apga", "task_stack")
+    if all(name in offsets and offsets[name] for name in thread_required):
+        flags |= HAS_THREAD_ENV
+    if all(name in offsets and offsets[name] for name in ("task_cred", "cred_uid")):
+        flags |= HAS_CRED
+    path_required = ("file_f_path", "path_dentry", "dentry_name", "qstr_name")
+    if all(name in offsets and offsets[name] for name in path_required):
+        flags |= HAS_VMA_PATH
     if build_hash:
         flags |= HAS_BUILD_ID
     if len(build_hash) > BUILD_ID_SIZE:
@@ -341,6 +393,13 @@ def pack_profile(args: argparse.Namespace, offsets: dict[str, int],
     for index, name in enumerate(OFFSET_NAMES):
         struct.pack_into("<I", blob, 120 + index * 4, offsets.get(name, 0))
     struct.pack_into("<Q", blob, 248, modules_head or 0)
+    for index, name in enumerate(EXT_OFFSET_NAMES):
+        struct.pack_into("<I", blob, 256 + index * 4, offsets.get(name, 0))
+    stack_size = integer(overrides.get("kernel_stack_size",
+                                       args.kernel_stack_size),
+                         "kernel_stack_size", 0, 1 << 20)
+    struct.pack_into("<I", blob, 308, stack_size)
+    struct.pack_into("<I", blob, 312, 0)
     if flags & HAS_MODULE_MODEL:
         name_size = offsets.get("module_name_size", 0)
         if name_size > 128:
@@ -406,7 +465,7 @@ def write_header(path: Path, blob: bytes) -> None:
     words = ", ".join(f"0x{byte:02x}" for byte in blob)
     path.write_text("/* generated by make_kernel_profile.py */\n"
                     "#include <stdint.h>\n\n"
-                    "const uint8_t age_kernel_profile_blob[256] = {\n    "
+                    "const uint8_t age_kernel_profile_blob[320] = {\n    "
                     + words + "\n};\n", encoding="ascii")
 
 
@@ -438,6 +497,8 @@ def parse_args(argv: Iterable[str]) -> argparse.Namespace:
                         default=MAPLE_TREE_ROOT_OFFSET)
     parser.add_argument("--module-name-size", type=int,
                         default=DEFAULT_MODULE_NAME_SIZE)
+    parser.add_argument("--kernel-stack-size", type=lambda x: int(x, 0),
+                        default=0)
     parser.add_argument("--anchors-output", type=Path,
                         help="write KASLR runtime anchor blob")
     parser.add_argument("--kernel-phys-base", type=lambda x: int(x, 0),

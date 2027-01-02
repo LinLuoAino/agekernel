@@ -74,12 +74,81 @@ static uint64_t age_arm64_page_size(const struct age_arm64_pt_config *config,
                     (config->levels - 1U - level) * 9U);
 }
 
-age_status_t age_arm64_pt_translate(
+void age_arm64_pt_cache_init(struct age_arm64_pt_cache *cache)
+{
+    uint32_t index;
+
+    if (!cache)
+        return;
+    for (index = 0; index < AGE_ARM64_PT_CACHE_SLOTS; ++index)
+        cache->entries[index].valid = 0U;
+}
+
+static uint32_t age_arm64_cache_hash(uint64_t table, uint32_t level,
+                                     uint32_t index)
+{
+    uint64_t mixed = (table >> 12) ^ ((uint64_t)index * 0x9e3779b1ULL) ^
+                     ((uint64_t)level << 21);
+
+    return (uint32_t)(mixed ^ (mixed >> 32));
+}
+
+static struct age_arm64_pt_cache_entry *age_arm64_cache_lookup(
+    struct age_arm64_pt_cache *cache, uint64_t table, uint32_t level,
+    uint32_t index, uint32_t *set_out)
+{
+    uint32_t set = age_arm64_cache_hash(table, level, index) %
+                   AGE_ARM64_PT_CACHE_SETS;
+    uint32_t way;
+
+    *set_out = set;
+    for (way = 0U; way < AGE_ARM64_PT_CACHE_WAYS; ++way) {
+        struct age_arm64_pt_cache_entry *entry =
+            &cache->entries[set * AGE_ARM64_PT_CACHE_WAYS + way];
+
+        if (entry->valid && entry->table == table &&
+            entry->level == level && entry->index == index)
+            return entry;
+    }
+    return NULL;
+}
+
+static struct age_arm64_pt_cache_entry *age_arm64_cache_insert(
+    struct age_arm64_pt_cache *cache, uint32_t set, uint64_t table,
+    uint32_t level, uint32_t index, uint64_t descriptor)
+{
+    uint32_t way;
+    struct age_arm64_pt_cache_entry *entry = NULL;
+
+    for (way = 0U; way < AGE_ARM64_PT_CACHE_WAYS; ++way) {
+        struct age_arm64_pt_cache_entry *candidate =
+            &cache->entries[set * AGE_ARM64_PT_CACHE_WAYS + way];
+
+        if (!candidate->valid) {
+            entry = candidate;
+            break;
+        }
+    }
+    if (!entry)
+        entry = &cache->entries[
+            set * AGE_ARM64_PT_CACHE_WAYS +
+            (age_arm64_cache_hash(table, level, index) >>
+             (8U + 2U * level)) % AGE_ARM64_PT_CACHE_WAYS];
+    entry->table = table;
+    entry->level = level;
+    entry->index = index;
+    entry->descriptor = descriptor;
+    entry->valid = 1U;
+    return entry;
+}
+
+static age_status_t age_arm64_pt_translate_impl(
     const struct age_arm64_pt_config *config,
     age_phys_read_fn read,
     void *context,
     uint64_t root_physical,
     uint64_t virtual_address,
+    struct age_arm64_pt_cache *cache,
     struct age_arm64_translation *translation)
 {
     uint64_t address_mask;
@@ -98,12 +167,29 @@ age_status_t age_arm64_pt_translate(
         uint64_t descriptor;
         uint64_t entry_physical;
         uint32_t index = age_arm64_index(config, level, virtual_address);
-        age_status_t status = read(context,
-                                     table + index * sizeof(uint64_t),
-                                     &descriptor, sizeof(descriptor));
+        struct age_arm64_pt_cache_entry *entry = NULL;
+        age_status_t status;
 
-        if (status != AGE_OK)
-            return status;
+        if (cache) {
+            uint32_t set = 0U;
+
+            entry = age_arm64_cache_lookup(cache, table, level, index, &set);
+            if (entry) {
+                descriptor = entry->descriptor;
+            } else {
+                status = read(context, table + index * sizeof(uint64_t),
+                              &descriptor, sizeof(descriptor));
+                if (status != AGE_OK)
+                    return status;
+                age_arm64_cache_insert(cache, set, table, level, index,
+                                         descriptor);
+            }
+        } else {
+            status = read(context, table + index * sizeof(uint64_t),
+                          &descriptor, sizeof(descriptor));
+            if (status != AGE_OK)
+                return status;
+        }
         if (!(descriptor & AGE_ARM64_DESC_VALID))
             return AGE_ENOENT;
         if (level == 0U && !(descriptor & AGE_ARM64_DESC_TABLE))
@@ -149,4 +235,31 @@ age_status_t age_arm64_pt_translate(
             return AGE_ECORRUPT;
     }
     return AGE_ECORRUPT;
+}
+
+age_status_t age_arm64_pt_translate(
+    const struct age_arm64_pt_config *config,
+    age_phys_read_fn read,
+    void *context,
+    uint64_t root_physical,
+    uint64_t virtual_address,
+    struct age_arm64_translation *translation)
+{
+    return age_arm64_pt_translate_impl(config, read, context,
+                                       root_physical, virtual_address, NULL,
+                                       translation);
+}
+
+age_status_t age_arm64_pt_translate_cached(
+    const struct age_arm64_pt_config *config,
+    age_phys_read_fn read,
+    void *context,
+    uint64_t root_physical,
+    uint64_t virtual_address,
+    struct age_arm64_pt_cache *cache,
+    struct age_arm64_translation *translation)
+{
+    return age_arm64_pt_translate_impl(config, read, context,
+                                       root_physical, virtual_address,
+                                       cache, translation);
 }

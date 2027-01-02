@@ -172,9 +172,65 @@ static int test_trace(void)
     return 0;
 }
 
+static int test_batch(void)
+{
+    struct memory memory;
+    struct age_kernel_profile profile;
+    struct age_trace_backend backend;
+    struct age_trace_policy policy;
+    struct age_trace_snapshot snapshot;
+    struct age_trace trace;
+    struct age_trace_read_range ranges[3];
+    uint64_t first = 0x0000001234567000ULL;
+    uint64_t second = 0x0000001234568000ULL;
+    uint64_t third = 0x0000001234570000ULL;
+    uint32_t completed = 0U;
+    age_status_t status;
+
+    memset(&memory, 0, sizeof(memory));
+    memory.epoch = 1U;
+    profile_init(&profile);
+    install_page(&memory, first, 0x9000U);
+    install_page(&memory, second, 0xa000U);
+    install_page(&memory, third, 0xb000U);
+    memcpy(&memory.bytes[0x9678U], "BATCH!!", 7U);
+    memcpy(&memory.bytes[0xb000U + 0xffeU], "XY", 2U);
+    memset(&backend, 0, sizeof(backend));
+    backend.abi_version = AGE_TRACE_ABI_VERSION;
+    backend.struct_size = sizeof(backend);
+    backend.context = &memory;
+    backend.read = read_memory;
+    backend.live_epoch = memory_epoch;
+    age_trace_default_policy(&policy);
+    CHECK(age_trace_init(&trace, &backend, &policy, &profile) == AGE_OK);
+    CHECK(age_trace_snapshot_begin(&trace, &snapshot) == AGE_OK);
+    memset(ranges, 0, sizeof(ranges));
+    ranges[0].virtual_address = first + 0x678U;
+    ranges[0].buffer = &memory.bytes[0x100U];
+    ranges[0].size = 7U;
+    ranges[1].virtual_address = third + 0xffeU;
+    ranges[1].buffer = &memory.bytes[0x110U];
+    ranges[1].size = 4U; /* next virtual page is unmapped */
+    ranges[2].virtual_address = 0x0000001234569000ULL;
+    ranges[2].buffer = &memory.bytes[0x120U];
+    ranges[2].size = 4U;
+    status = age_trace_read_virtual_batch(&trace, &snapshot, 0U, ranges, 3U,
+                                             &completed);
+    CHECK(status == AGE_ENOENT);
+    CHECK(completed == 1U);
+    CHECK(ranges[0].status == AGE_OK && ranges[0].completed == 7U);
+    CHECK(memcmp(&memory.bytes[0x100U], "BATCH!!", 7U) == 0);
+    CHECK(ranges[1].status == AGE_ENOENT && ranges[1].completed == 2U);
+    CHECK(memcmp(&memory.bytes[0x110U], "XY", 2U) == 0);
+    CHECK(ranges[2].status == AGE_ENOENT && ranges[2].completed == 0U);
+    CHECK(age_trace_snapshot_end(&trace, &snapshot) == AGE_OK);
+    return 0;
+}
+
 int main(void)
 {
     CHECK(test_trace() == 0);
+    CHECK(test_batch() == 0);
     printf("age trace harness: OK\n");
     return 0;
 }

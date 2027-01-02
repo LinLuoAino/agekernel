@@ -159,6 +159,7 @@ void age_resident_api_release_owner(void *context,
 {
     struct age_api *api = age_resident_api(context);
 
+    age_resident_ext_release_owner(context, owner);
     if (api)
         age_api_release_owner(api, owner);
 }

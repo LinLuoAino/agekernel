@@ -68,6 +68,9 @@ struct age_memory_region {
     uint64_t end;
     uint64_t flags;
     struct age_file_identity file;
+    /* Backing file path when the kernel profile carries VMA path offsets;
+     * empty for anonymous mappings or older profiles. */
+    char name[AGE_MODEL_MODULE_NAME_SIZE];
 };
 
 struct age_module_info {
@@ -90,6 +93,47 @@ struct age_page_mapping {
     uint32_t access;
 };
 
+struct age_model_task_query_info {
+    uint32_t pid;
+    uint32_t tgid;
+    uint32_t uid;
+    uint32_t state;
+    uint64_t start_boottime;
+    char comm[AGE_MODEL_COMM_SIZE];
+};
+
+struct age_model_module_map {
+    uint64_t base;
+    uint64_t end;
+    uint64_t text_base;
+    uint64_t text_end;
+    uint64_t data_base;
+    uint64_t data_end;
+    uint64_t inode;
+    uint64_t device;
+    uint32_t flags;
+    uint32_t reserved;
+};
+
+struct age_model_thread_env {
+    uint32_t tid;
+    uint32_t tgid;
+    uint32_t state;
+    uint32_t reserved;
+    uint64_t start_boottime;
+    uint64_t tpidr_el0;
+    uint64_t apga_lo;
+    uint64_t apga_hi;
+    uint64_t user_stack_start;
+    uint64_t user_stack_end;
+    uint64_t user_sp;
+    uint64_t user_pc;
+    uint64_t kernel_stack_base;
+    uint64_t kernel_stack_size;
+    uint64_t task_va;
+    char comm[AGE_MODEL_COMM_SIZE];
+};
+
 void age_model_default_config(struct age_model_config *config);
 age_status_t age_model_create(
     struct age_trace *trace,
@@ -110,6 +154,35 @@ age_status_t age_model_task_info(
     age_module_id_t owner,
     age_object_handle_t task,
     struct age_task_info *info_out);
+age_status_t age_model_task_find(
+    struct age_model *model,
+    age_module_id_t owner,
+    const struct age_trace_snapshot *snapshot,
+    const struct age_kernel_task_filter *filter,
+    struct age_model_task_query_info *info_out);
+age_status_t age_model_task_read_batch(
+    struct age_model *model,
+    age_module_id_t owner,
+    const struct age_trace_snapshot *snapshot,
+    age_object_handle_t task,
+    struct age_trace_read_range *ranges,
+    uint32_t count,
+    uint32_t *completed_out);
+age_status_t age_model_task_module_find(
+    struct age_model *model,
+    age_module_id_t owner,
+    const struct age_trace_snapshot *snapshot,
+    age_object_handle_t task,
+    const char *name,
+    struct age_model_module_map *info_out);
+age_status_t age_model_thread_env(
+    struct age_model *model,
+    age_module_id_t owner,
+    const struct age_trace_snapshot *snapshot,
+    age_object_handle_t task,
+    uint32_t tid,
+    const char *comm,
+    struct age_model_thread_env *env_out);
 age_status_t age_model_mm_open(
     struct age_model *model,
     age_module_id_t owner,

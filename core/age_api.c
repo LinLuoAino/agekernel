@@ -790,3 +790,76 @@ void age_api_release_owner(struct age_api *api, age_module_id_t owner)
     }
     age_model_release_owner(api->model, owner);
 }
+
+age_status_t age_api_task_find(
+    struct age_api *api,
+    age_module_id_t owner,
+    age_object_handle_t snapshot,
+    const struct age_kernel_task_filter *filter,
+    struct age_model_task_query_info *info_out)
+{
+    age_status_t status;
+    const struct age_trace_snapshot *trace_snapshot =
+        age_api_snapshot(api, owner, snapshot, &status);
+
+    if (status != AGE_OK)
+        return status;
+    return age_model_task_find(api->model, owner, trace_snapshot, filter,
+                                 info_out);
+}
+
+age_status_t age_api_task_read_batch(
+    struct age_api *api,
+    age_module_id_t owner,
+    age_object_handle_t snapshot,
+    age_object_handle_t task,
+    struct age_trace_read_range *ranges,
+    uint32_t count,
+    uint32_t *completed_out)
+{
+    age_status_t status;
+    const struct age_trace_snapshot *trace_snapshot =
+        age_api_snapshot(api, owner, snapshot, &status);
+
+    if (status != AGE_OK)
+        return status;
+    return age_model_task_read_batch(api->model, owner, trace_snapshot, task,
+                                       ranges, count, completed_out);
+}
+
+age_status_t age_api_task_module_find(
+    struct age_api *api,
+    age_module_id_t owner,
+    age_object_handle_t snapshot,
+    age_object_handle_t task,
+    const char *name,
+    struct age_model_module_map *info_out)
+{
+    age_status_t status;
+    const struct age_trace_snapshot *trace_snapshot =
+        age_api_snapshot(api, owner, snapshot, &status);
+
+    if (status != AGE_OK)
+        return status;
+    return age_model_task_module_find(api->model, owner, trace_snapshot, task,
+                                        name, info_out);
+}
+
+age_status_t age_api_thread_env(
+    struct age_api *api,
+    age_module_id_t owner,
+    age_object_handle_t snapshot,
+    age_object_handle_t task,
+    uint32_t tid,
+    const char *comm,
+    struct age_model_thread_env *env_out)
+{
+    age_status_t status;
+    const struct age_trace_snapshot *trace_snapshot =
+        age_api_snapshot(api, owner, snapshot, &status);
+
+    if (status != AGE_OK)
+        return status;
+    return age_model_thread_env(api->model, owner, trace_snapshot, task, tid,
+                                  comm, env_out);
+}

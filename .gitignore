@@ -58,3 +58,6 @@ __pycache__/
 /host/linux-6.12/lkm/
 /host/pkvm-el2/
 /图标.jpg
+
+# Host-side test binaries
+/examples/xox/*/host_test

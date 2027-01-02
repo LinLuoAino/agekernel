@@ -228,7 +228,7 @@ adb shell su -c 'cat /proc/devices | grep 233'             # 233 上应有名字
 - AGE 使用内嵌的 kernel profile 遍历 `init_task` 找到该进程，取其 `mm->pgd`，通过目标进程页表把 mailbox 的虚拟地址转换成物理页，再直接读写 mailbox 和请求/响应缓冲区。
 - SA 和 LKM 两种模式都保留；`auto` 下优先 SA，SA 不可用时才使用 LKM。
 
-SA 通道要求把对应内核的 256 字节 profile 内嵌进固件：
+SA 通道要求把对应内核的 320 字节 profile（v1.3，前 256 字节兼容 v1.2）内嵌进固件：
 
 ```bash
 python3 scripts/make_kernel_profile.py --vmlinux /path/to/vmlinux \

@@ -104,7 +104,10 @@ static void profile_init(struct age_kernel_profile *profile)
                      AGE_KERNEL_PROFILE_HAS_INIT_TASK |
                      AGE_KERNEL_PROFILE_HAS_PAGE_OFFSET |
                      AGE_KERNEL_PROFILE_HAS_VMA_MODEL |
-                     AGE_KERNEL_PROFILE_HAS_MODULE_MODEL;
+                     AGE_KERNEL_PROFILE_HAS_MODULE_MODEL |
+                     AGE_KERNEL_PROFILE_HAS_THREAD_ENV |
+                     AGE_KERNEL_PROFILE_HAS_CRED |
+                     AGE_KERNEL_PROFILE_HAS_VMA_PATH;
     profile->page_shift = 12U;
     profile->levels = 4U;
     profile->va_bits = 48U;
@@ -142,6 +145,22 @@ static void profile_init(struct age_kernel_profile *profile)
     profile->offsets.module_data_base = 0x78U;
     profile->offsets.module_data_size = 0x80U;
     profile->offsets.module_name_size = 48U;
+    profile->offsets.mm_arg_start = 0x20U;
+    profile->offsets.mm_arg_end = 0x28U;
+    profile->ext.task_state = 0x50U;
+    profile->ext.task_thread = 0x100U;
+    profile->ext.task_stack = 0x88U;
+    profile->ext.task_cred = 0x90U;
+    profile->ext.cred_uid = 0x04U;
+    profile->ext.cred_euid = 0x08U;
+    profile->ext.thread_tp_value = 0x10U;
+    profile->ext.thread_apga = 0x20U;
+    profile->ext.mm_start_stack = 0x30U;
+    profile->ext.file_f_path = 0x10U;
+    profile->ext.path_dentry = 0x08U;
+    profile->ext.dentry_name = 0x20U;
+    profile->ext.qstr_name = 0x08U;
+    profile->kernel_stack_size = 0x4000U;
 }
 
 static void fixture_init(struct memory *memory)
@@ -160,8 +179,24 @@ static void fixture_init(struct memory *memory)
     *at(memory, 0x11028U) = kva(0x12000U);
     *at(memory, 0x11030U) = 770000000ULL;
     memcpy(&memory->bytes[0x11040U], "trace-target", 13U);
+    *(uint32_t *)&memory->bytes[0x11050U] = 1U;
+    *at(memory, 0x11088U) = kva(0x60000U);
+    *at(memory, 0x11090U) = kva(0x70000U);
+    *at(memory, 0x11110U) = 0x1122334455667788ULL;
+    *at(memory, 0x11120U) = 0xa1a2a3a4a5a6a7a8ULL;
+    *at(memory, 0x11128U) = 0xb1b2b3b4b5b6b7b8ULL;
+    /* 0x70004 is only 4-byte aligned; Linux allows this unaligned 8-byte
+     * access, bare-metal QEMU with MMU off does not.  The upper 32 bits are
+     * already zero after memset, so store the inode as 32-bit here. */
+    *(uint32_t *)&memory->bytes[0x70004U] = 1234U;
+    *at(memory, 0x63ef0U + 256U) = 0x7ff000ULL;
+    *at(memory, 0x63ef0U + 264U) = 0x401234ULL;
     *at(memory, 0x12010U) = kva(0x1000U);
+    *at(memory, 0x12020U) = 0x500000ULL;
+    *at(memory, 0x12028U) = 0x500000ULL + 19U;
+    *at(memory, 0x12030U) = 0x501000ULL;
     *at(memory, 0x12048U) = maple;
+    memcpy(&memory->bytes[0x50000U], "trace-target\0--arg\0", 20U);
 
     memory->bytes[0x20000U + 504U] = 1U;
     *at(memory, 0x20000U + 256U) = kva(0x21000U);
@@ -172,8 +207,11 @@ static void fixture_init(struct memory *memory)
     *at(memory, 0x21018U) = kva(0x23000U);
     *at(memory, 0x22000U) = 0x500000U;
     *at(memory, 0x22008U) = 0x502000U;
-    *at(memory, 0x22010U) = 3U;
+    *at(memory, 0x22010U) = 0x103U;
     *at(memory, 0x23008U) = kva(0x24000U);
+    *at(memory, 0x23018U) = kva(0x26000U);
+    *at(memory, 0x26028U) = kva(0x27000U);
+    memcpy(&memory->bytes[0x27000U], "libUE4.so", sizeof("libUE4.so"));
     *at(memory, 0x24010U) = 0x1234U;
     memcpy(&memory->bytes[0x24018U], &generation, sizeof(generation));
     *at(memory, 0x24020U) = kva(0x25000U);
@@ -181,7 +219,7 @@ static void fixture_init(struct memory *memory)
 
     *at(memory, 0x30000U) = module_node;
     *at(memory, 0x31010U) = kva(0x30000U);
-    memcpy(&memory->bytes[0x31020U], "age_bridge", 13U);
+    memcpy(&memory->bytes[0x31020U], "age_bridge", sizeof("age_bridge"));
     *(uint32_t *)&memory->bytes[0x31060U] = 1U;
     *at(memory, 0x31068U) = 0xffff800000100000ULL;
     *at(memory, 0x31070U) = 0x2000U;
@@ -212,6 +250,12 @@ static int test_api(void)
     struct age_memory_watch_request watch_request;
     struct age_event_subscription_request subscription_request;
     struct age_event events[4];
+    struct age_kernel_task_filter filter;
+    struct age_model_task_query_info task_query;
+    struct age_model_thread_env env;
+    struct age_model_module_map map_info;
+    struct age_trace_read_range ranges[2];
+    uint32_t batch_completed = 0U;
     age_object_handle_t snapshot;
     age_object_handle_t task;
     age_object_handle_t cursor = 0U;
@@ -299,6 +343,61 @@ static int test_api(void)
     CHECK(count == 1U && !dropped);
     CHECK(events[0].type == AGE_EVENT_MEMORY_CHANGED);
     CHECK(events[0].watch == watch && events[0].task == task);
+
+    memset(&filter, 0, sizeof(filter));
+    filter.flags = AGE_KERNEL_TASK_FILTER_COMM;
+    filter.comm = "trace-target";
+    CHECK(age_api_task_find(api, OWNER, snapshot, &filter, &task_query) ==
+          AGE_OK);
+    CHECK(task_query.pid == 123U && task_query.uid == 1234U);
+    CHECK(strcmp(task_query.comm, "trace-target") == 0);
+    memset(&filter, 0, sizeof(filter));
+    filter.flags = AGE_KERNEL_TASK_FILTER_CMDLINE;
+    filter.cmdline = "trace-target";
+    CHECK(age_api_task_find(api, OWNER, snapshot, &filter, &task_query) ==
+          AGE_OK);
+    CHECK(task_query.pid == 123U);
+    memset(&filter, 0, sizeof(filter));
+    filter.flags = AGE_KERNEL_TASK_FILTER_UID;
+    filter.uid = 1234U;
+    CHECK(age_api_task_find(api, OWNER, snapshot, &filter, &task_query) ==
+          AGE_OK);
+    CHECK(task_query.pid == 123U);
+    memset(&env, 0, sizeof(env));
+    CHECK(age_api_thread_env(api, OWNER, snapshot, task, 123U, NULL, &env) ==
+          AGE_OK);
+    CHECK(env.tid == 123U && env.tgid == 123U);
+    CHECK(env.tpidr_el0 == 0x1122334455667788ULL);
+    CHECK(env.apga_lo == 0xa1a2a3a4a5a6a7a8ULL);
+    CHECK(env.apga_hi == 0xb1b2b3b4b5b6b7b8ULL);
+    CHECK(env.user_sp == 0x7ff000ULL && env.user_pc == 0x401234ULL);
+    CHECK(env.kernel_stack_base == kva(0x60000U));
+    CHECK(env.kernel_stack_size == 0x4000U);
+    CHECK(env.user_stack_start == 0x500000U &&
+          env.user_stack_end == 0x502000U);
+    CHECK(strcmp(env.comm, "trace-target") == 0);
+    memset(&map_info, 0, sizeof(map_info));
+    CHECK(age_api_task_module_find(api, OWNER, snapshot, task, "libUE4.so",
+                                     &map_info) == AGE_OK);
+    CHECK(map_info.base == 0x400000U && map_info.end == 0x401000U);
+    CHECK(map_info.text_base == 0x400000U &&
+          map_info.text_end == 0x401000U);
+    CHECK(map_info.inode == 0x1234U);
+    CHECK(strcmp(regions[0].name, "libUE4.so") == 0);
+    memset(ranges, 0, sizeof(ranges));
+    ranges[0].virtual_address = 0x400000U;
+    ranges[0].buffer = value;
+    ranges[0].size = sizeof(value);
+    ranges[1].virtual_address = 0x500000U;
+    ranges[1].buffer = memory.bytes + 0x52000U;
+    ranges[1].size = 8U;
+    CHECK(age_api_task_read_batch(api, OWNER, snapshot, task, ranges, 2U,
+                                    &batch_completed) == AGE_OK);
+    CHECK(batch_completed == 2U);
+    CHECK(ranges[0].status == AGE_OK && ranges[0].completed == 8U);
+    CHECK(memcmp(value, "CHANGED!", 8U) == 0);
+    CHECK(ranges[1].status == AGE_OK && ranges[1].completed == 8U);
+    CHECK(memcmp(ranges[1].buffer, "trace-ta", 8U) == 0);
 
     ++memory.epoch;
     CHECK(age_api_task_read(api, OWNER, snapshot, task, 0x400000U,

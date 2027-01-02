@@ -1,5 +1,6 @@
 #include "age_internal.h"
 #include "age/xox_loader.h"
+#include "age/ext_ops.h"
 
 enum age_xox_loader_slot_state {
     AGE_XOX_SLOT_EMPTY = 0,
@@ -1095,6 +1096,296 @@ static age_status_t age_xox_runtime_process_handle_close(
                                       handle);
 }
 
+
+/* ---- Generic capability extension (see include/age/ext_ops.h) ---- */
+
+static bool age_xox_runtime_capable(struct age_xox_loader_slot *slot,
+                                      uint64_t capability)
+{
+    return slot && slot->loader && (slot->capabilities & capability);
+}
+
+static uint64_t age_xox_runtime_ext_now_ns(void *context)
+{
+    struct age_xox_loader_slot *slot = context;
+
+    if (!age_xox_runtime_capable(slot, AGE_CAP_EXT_CLOCK) ||
+        !slot->loader->core || !slot->loader->core->host.ext_now_ns)
+        return 0U;
+    return slot->loader->core->host.ext_now_ns(
+        slot->loader->core->host.context);
+}
+
+static age_status_t age_xox_runtime_ext_budget_remaining_ns(
+    void *context, uint64_t *remaining_out)
+{
+    struct age_xox_loader_slot *slot = context;
+
+    if (!age_xox_runtime_capable(slot, AGE_CAP_EXT_CLOCK))
+        return AGE_EPERM;
+    if (!slot->loader->core || !slot->loader->core->host.ext_budget_remaining_ns)
+        return AGE_ENOTSUP;
+    return slot->loader->core->host.ext_budget_remaining_ns(
+        slot->loader->core->host.context, remaining_out);
+}
+
+static age_status_t age_xox_runtime_ext_task_find(
+    void *context, age_object_handle_t snapshot,
+    const struct age_ext_task_find_request *request,
+    struct age_ext_task_info *info_out)
+{
+    struct age_xox_loader_slot *slot = context;
+
+    if (!age_xox_runtime_capable(slot, AGE_CAP_EXT_TASK))
+        return AGE_EPERM;
+    if (!slot->loader->core || !slot->loader->core->host.ext_task_find)
+        return AGE_ENOTSUP;
+    return slot->loader->core->host.ext_task_find(
+        slot->loader->core->host.context, slot->module_id, snapshot, request,
+        info_out);
+}
+
+static age_status_t age_xox_runtime_ext_task_module_find(
+    void *context, age_object_handle_t snapshot, age_object_handle_t task,
+    const char *name, struct age_ext_module_map_info *info_out)
+{
+    struct age_xox_loader_slot *slot = context;
+
+    if (!age_xox_runtime_capable(slot, AGE_CAP_EXT_TASK))
+        return AGE_EPERM;
+    if (!slot->loader->core || !slot->loader->core->host.ext_task_module_find)
+        return AGE_ENOTSUP;
+    return slot->loader->core->host.ext_task_module_find(
+        slot->loader->core->host.context, slot->module_id, snapshot, task,
+        name, info_out);
+}
+
+static age_status_t age_xox_runtime_ext_thread_env(
+    void *context, age_object_handle_t snapshot, age_object_handle_t task,
+    const struct age_ext_thread_env_request *request,
+    struct age_ext_thread_env *env_out)
+{
+    struct age_xox_loader_slot *slot = context;
+
+    if (!age_xox_runtime_capable(slot, AGE_CAP_EXT_THREAD))
+        return AGE_EPERM;
+    if (!slot->loader->core || !slot->loader->core->host.ext_thread_env)
+        return AGE_ENOTSUP;
+    return slot->loader->core->host.ext_thread_env(
+        slot->loader->core->host.context, slot->module_id, snapshot, task,
+        request, env_out);
+}
+
+static age_status_t age_xox_runtime_ext_task_read_batch(
+    void *context, age_object_handle_t snapshot, age_object_handle_t task,
+    struct age_ext_read_item *items, uint32_t count,
+    uint32_t *completed_out)
+{
+    struct age_xox_loader_slot *slot = context;
+
+    if (!age_xox_runtime_capable(slot, AGE_CAP_EXT_MEMORY))
+        return AGE_EPERM;
+    if (!slot->loader->core || !slot->loader->core->host.ext_task_read_batch)
+        return AGE_ENOTSUP;
+    return slot->loader->core->host.ext_task_read_batch(
+        slot->loader->core->host.context, slot->module_id, snapshot, task,
+        items, count, completed_out);
+}
+
+static age_status_t age_xox_runtime_ext_display_info(
+    void *context, struct age_ext_display_info *info_out)
+{
+    struct age_xox_loader_slot *slot = context;
+
+    if (!age_xox_runtime_capable(slot, AGE_CAP_EXT_DISPLAY))
+        return AGE_EPERM;
+    if (!slot->loader->core || !slot->loader->core->host.ext_display_info)
+        return AGE_ENOTSUP;
+    return slot->loader->core->host.ext_display_info(
+        slot->loader->core->host.context, info_out);
+}
+
+static age_status_t age_xox_runtime_ext_surface_create(
+    void *context, uint32_t width, uint32_t height, uint32_t format,
+    age_object_handle_t *surface_out, void **mapping_out, size_t *size_out)
+{
+    struct age_xox_loader_slot *slot = context;
+
+    if (!age_xox_runtime_capable(slot, AGE_CAP_EXT_DISPLAY))
+        return AGE_EPERM;
+    if (!slot->loader->core || !slot->loader->core->host.ext_surface_create)
+        return AGE_ENOTSUP;
+    return slot->loader->core->host.ext_surface_create(
+        slot->loader->core->host.context, slot->module_id, width, height,
+        format, surface_out, mapping_out, size_out);
+}
+
+static age_status_t age_xox_runtime_ext_surface_commit(
+    void *context, age_object_handle_t surface,
+    const struct age_ext_rect *damage, uint32_t count)
+{
+    struct age_xox_loader_slot *slot = context;
+
+    if (!age_xox_runtime_capable(slot, AGE_CAP_EXT_DISPLAY))
+        return AGE_EPERM;
+    if (!slot->loader->core || !slot->loader->core->host.ext_surface_commit)
+        return AGE_ENOTSUP;
+    return slot->loader->core->host.ext_surface_commit(
+        slot->loader->core->host.context, slot->module_id, surface, damage,
+        count);
+}
+
+static age_status_t age_xox_runtime_ext_surface_hide(
+    void *context, age_object_handle_t surface)
+{
+    struct age_xox_loader_slot *slot = context;
+
+    if (!age_xox_runtime_capable(slot, AGE_CAP_EXT_DISPLAY))
+        return AGE_EPERM;
+    if (!slot->loader->core || !slot->loader->core->host.ext_surface_hide)
+        return AGE_ENOTSUP;
+    return slot->loader->core->host.ext_surface_hide(
+        slot->loader->core->host.context, slot->module_id, surface);
+}
+
+static age_status_t age_xox_runtime_ext_input_touch(
+    void *context, const struct age_ext_touch_event *event)
+{
+    struct age_xox_loader_slot *slot = context;
+
+    if (!age_xox_runtime_capable(slot, AGE_CAP_EXT_INPUT))
+        return AGE_EPERM;
+    if (!slot->loader->core || !slot->loader->core->host.ext_input_touch)
+        return AGE_ENOTSUP;
+    return slot->loader->core->host.ext_input_touch(
+        slot->loader->core->host.context, slot->module_id, event);
+}
+
+static age_status_t age_xox_runtime_ext_input_gyro(
+    void *context, int32_t x, int32_t y, int32_t z, uint32_t enable)
+{
+    struct age_xox_loader_slot *slot = context;
+
+    if (!age_xox_runtime_capable(slot, AGE_CAP_EXT_INPUT))
+        return AGE_EPERM;
+    if (!slot->loader->core || !slot->loader->core->host.ext_input_gyro)
+        return AGE_ENOTSUP;
+    return slot->loader->core->host.ext_input_gyro(
+        slot->loader->core->host.context, slot->module_id, x, y, z, enable);
+}
+
+static age_status_t age_xox_runtime_ext_ksym_lookup(
+    void *context, age_object_handle_t snapshot, const char *name,
+    uint64_t *address_out)
+{
+    struct age_xox_loader_slot *slot = context;
+
+    if (!age_xox_runtime_capable(slot, AGE_CAP_LINUX_HOOK))
+        return AGE_EPERM;
+    if (!slot->loader->core || !slot->loader->core->host.ext_ksym_lookup)
+        return AGE_ENOTSUP;
+    return slot->loader->core->host.ext_ksym_lookup(
+        slot->loader->core->host.context, slot->module_id, snapshot, name,
+        address_out);
+}
+
+static age_status_t age_xox_runtime_ext_stub_alloc(
+    void *context, size_t size, uint64_t *kernel_va_out)
+{
+    struct age_xox_loader_slot *slot = context;
+
+    if (!age_xox_runtime_capable(slot, AGE_CAP_LINUX_HOOK))
+        return AGE_EPERM;
+    if (!slot->loader->core || !slot->loader->core->host.ext_stub_alloc)
+        return AGE_ENOTSUP;
+    return slot->loader->core->host.ext_stub_alloc(
+        slot->loader->core->host.context, slot->module_id, size,
+        kernel_va_out);
+}
+
+static age_status_t age_xox_runtime_ext_hook_install(
+    void *context, const struct age_ext_hook_install_request *request,
+    age_object_handle_t *handle_out)
+{
+    struct age_xox_loader_slot *slot = context;
+
+    if (!age_xox_runtime_capable(slot, AGE_CAP_LINUX_HOOK))
+        return AGE_EPERM;
+    if (!slot->loader->core || !slot->loader->core->host.ext_hook_install)
+        return AGE_ENOTSUP;
+    return slot->loader->core->host.ext_hook_install(
+        slot->loader->core->host.context, slot->module_id, request,
+        handle_out);
+}
+
+static age_status_t age_xox_runtime_ext_hook_verify(
+    void *context, age_object_handle_t handle,
+    struct age_ext_hook_status *status_out)
+{
+    struct age_xox_loader_slot *slot = context;
+
+    if (!age_xox_runtime_capable(slot, AGE_CAP_LINUX_HOOK))
+        return AGE_EPERM;
+    if (!slot->loader->core || !slot->loader->core->host.ext_hook_verify)
+        return AGE_ENOTSUP;
+    return slot->loader->core->host.ext_hook_verify(
+        slot->loader->core->host.context, slot->module_id, handle,
+        status_out);
+}
+
+static age_status_t age_xox_runtime_ext_hook_remove(
+    void *context, age_object_handle_t handle, uint32_t confirm_clear)
+{
+    struct age_xox_loader_slot *slot = context;
+
+    if (!age_xox_runtime_capable(slot, AGE_CAP_LINUX_HOOK))
+        return AGE_EPERM;
+    if (!slot->loader->core || !slot->loader->core->host.ext_hook_remove)
+        return AGE_ENOTSUP;
+    return slot->loader->core->host.ext_hook_remove(
+        slot->loader->core->host.context, slot->module_id, handle,
+        confirm_clear);
+}
+
+static age_status_t age_xox_runtime_ext_hook_event_poll(
+    void *context, age_object_handle_t handle,
+    struct age_ext_hook_event *events, uint32_t capacity,
+    uint32_t *count_out)
+{
+    struct age_xox_loader_slot *slot = context;
+
+    if (!age_xox_runtime_capable(slot, AGE_CAP_LINUX_HOOK))
+        return AGE_EPERM;
+    if (!slot->loader->core || !slot->loader->core->host.ext_hook_event_poll)
+        return AGE_ENOTSUP;
+    return slot->loader->core->host.ext_hook_event_poll(
+        slot->loader->core->host.context, slot->module_id, handle, events,
+        capacity, count_out);
+}
+
+static const struct age_ext_ops_v1 age_xox_ext_ops_v1 = {
+    .abi_version = AGE_EXT_INTERFACE_VERSION,
+    .struct_size = sizeof(struct age_ext_ops_v1),
+    .now_ns = age_xox_runtime_ext_now_ns,
+    .budget_remaining_ns = age_xox_runtime_ext_budget_remaining_ns,
+    .task_find = age_xox_runtime_ext_task_find,
+    .task_module_find = age_xox_runtime_ext_task_module_find,
+    .thread_env = age_xox_runtime_ext_thread_env,
+    .task_read_batch = age_xox_runtime_ext_task_read_batch,
+    .display_info = age_xox_runtime_ext_display_info,
+    .surface_create = age_xox_runtime_ext_surface_create,
+    .surface_commit = age_xox_runtime_ext_surface_commit,
+    .surface_hide = age_xox_runtime_ext_surface_hide,
+    .input_touch = age_xox_runtime_ext_input_touch,
+    .input_gyro = age_xox_runtime_ext_input_gyro,
+    .ksym_lookup = age_xox_runtime_ext_ksym_lookup,
+    .stub_alloc = age_xox_runtime_ext_stub_alloc,
+    .hook_install = age_xox_runtime_ext_hook_install,
+    .hook_verify = age_xox_runtime_ext_hook_verify,
+    .hook_remove = age_xox_runtime_ext_hook_remove,
+    .hook_event_poll = age_xox_runtime_ext_hook_event_poll,
+};
+
 static const struct age_memory_ops_v1 age_xox_memory_ops_v1 = {
     .abi_version = AGE_MEMORY_INTERFACE_VERSION,
     .struct_size = sizeof(struct age_memory_ops_v1),
@@ -1152,6 +1443,7 @@ static age_status_t age_xox_runtime_query_interface(
         AGE_SCHEDULER_INTERFACE_UUID_INIT;
     const struct age_uuid process_uuid =
         AGE_PROCESS_INTERFACE_UUID_INIT;
+    const struct age_uuid ext_uuid = AGE_EXT_INTERFACE_UUID_INIT;
     struct age_xox_loader_slot *slot = context;
     uint32_t current_version;
     const void *interface;
@@ -1169,6 +1461,12 @@ static age_status_t age_xox_runtime_query_interface(
     } else if (age_uuid_equal(interface_uuid, &process_uuid)) {
         current_version = AGE_PROCESS_INTERFACE_VERSION;
         interface = &age_xox_process_ops_v1;
+    } else if (age_uuid_equal(interface_uuid, &ext_uuid)) {
+        if (!(slot->capabilities &
+              (AGE_CAP_EXT_ALL | AGE_CAP_LINUX_HOOK)))
+            return AGE_EPERM;
+        current_version = AGE_EXT_INTERFACE_VERSION;
+        interface = &age_xox_ext_ops_v1;
     } else {
         return AGE_ENOENT;
     }
